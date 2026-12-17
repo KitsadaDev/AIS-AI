@@ -1,7 +1,8 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { BACKEND_URL, supabase, isDemoMode } from './supabase.js';
+import { BACKEND_URL, supabase } from './supabase.js';
+import { useAuth } from './auth.jsx';
 import {
   DEFAULT_CAMPAIGN,
   DEFAULT_PDPA,
@@ -53,14 +54,15 @@ async function backendRequest(path, { method = 'GET', body } = {}) {
 }
 
 export function DataProvider({ children }) {
-  const [borrowers, setBorrowers] = useState(isDemoMode ? mockBorrowers : []);
-  const [calls, setCalls] = useState(isDemoMode ? mockCalls : []);
+  const { isDemoSession } = useAuth();
+  const [borrowers, setBorrowers] = useState(isDemoSession ? mockBorrowers : []);
+  const [calls, setCalls] = useState(isDemoSession ? mockCalls : []);
   const [campaign, setCampaign] = useState(DEFAULT_CAMPAIGN);
   const [webhook, setWebhook] = useState(DEFAULT_WEBHOOK);
   const [pdpa, setPdpa] = useState(DEFAULT_PDPA);
   const [botnoi, setBotnoi] = useState(DEFAULT_BOTNOI);
   const [botnoiStatus, setBotnoiStatus] = useState(null);
-  const [loading, setLoading] = useState(!isDemoMode);
+  const [loading, setLoading] = useState(!isDemoSession);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -81,7 +83,12 @@ export function DataProvider({ children }) {
   }, []);
 
   const load = useCallback(async () => {
-    if (isDemoMode) return;
+    if (isDemoSession) {
+      setBorrowers(mockBorrowers);
+      setCalls(mockCalls);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -107,11 +114,11 @@ export function DataProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isDemoSession]);
 
   useEffect(() => {
     load();
-    if (isDemoMode) return undefined;
+    if (isDemoSession) return undefined;
     const channel = supabase
       .channel('innohome-calls-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'calls' }, () => {
@@ -121,11 +128,11 @@ export function DataProvider({ children }) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [load]);
+  }, [load, isDemoSession]);
 
   const upsertBorrowers = useCallback(
     async (list) => {
-      if (isDemoMode) {
+      if (isDemoSession) {
         setBorrowers((prev) => {
           const map = new Map(prev.map((x) => [x.contract_no, x]));
           for (const item of list) {
@@ -143,12 +150,12 @@ export function DataProvider({ children }) {
       if (e) throw new Error(e.message);
       await load();
     },
-    [load],
+    [load, isDemoSession],
   );
 
   const deleteBorrower = useCallback(
     async (id) => {
-      if (isDemoMode) {
+      if (isDemoSession) {
         setBorrowers((prev) => prev.filter((x) => x.id !== id));
         return;
       }
@@ -156,11 +163,11 @@ export function DataProvider({ children }) {
       if (e) throw new Error(e.message);
       await load();
     },
-    [load],
+    [load, isDemoSession],
   );
 
   const retryWebhook = useCallback(async (callId) => {
-    if (isDemoMode) {
+    if (isDemoSession) {
       setCalls((prev) =>
         prev.map((c) =>
           c.id === callId
@@ -173,7 +180,7 @@ export function DataProvider({ children }) {
     const body = await backendRequest(`/api/calls/${callId}/push-webhook`, { method: 'POST' });
     setCalls((prev) => prev.map((c) => (c.id === callId ? { ...c, ...body } : c)));
     return body;
-  }, []);
+  }, [isDemoSession]);
 
   // จำลองการโทรออก (รองรับทั้ง ยืนยันตัวตนผ่าน, ไม่รับสายรอโทรซ้ำ, และ ไม่ใช่เจ้าตัว PDPA)
   const simulateOutboundCall = useCallback(
@@ -287,7 +294,7 @@ export function DataProvider({ children }) {
 
       setCalls((prev) => [newCall, ...prev]);
 
-      if (!isDemoMode && supabase) {
+      if (!isDemoSession && supabase) {
         supabase
           .from('calls')
           .insert(newCall)
@@ -298,11 +305,11 @@ export function DataProvider({ children }) {
 
       return newCall;
     },
-    [calls, campaign, pdpa.audioRetentionDays],
+    [calls, campaign, pdpa.audioRetentionDays, isDemoSession],
   );
 
   const persistRemoteSetting = useCallback(async (apiPath, dbKey, value) => {
-    if (isDemoMode) return;
+    if (isDemoSession) return;
     if (BACKEND_URL) {
       await backendRequest(apiPath, { method: 'PUT', body: value });
       return;
@@ -311,7 +318,7 @@ export function DataProvider({ children }) {
       .from('settings')
       .upsert({ key: dbKey, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
     if (e) throw new Error(e.message);
-  }, []);
+  }, [isDemoSession]);
 
   const saveCampaign = useCallback(
     async (next) => {
@@ -347,15 +354,15 @@ export function DataProvider({ children }) {
   );
 
   const testWebhook = useCallback(async () => {
-    if (isDemoMode) {
+    if (isDemoSession) {
       return { ok: true, status: 200, demo: true };
     }
     return backendRequest('/api/settings/webhook/test', { method: 'POST' });
-  }, []);
+  }, [isDemoSession]);
 
   const fetchBotnoiStatus = useCallback(async () => {
-    if (!BACKEND_URL) {
-      const info = { configured: false, baseUrl: 'https://backend-voicebot-stg.botnoigroup.com', settings: botnoi, agents: [], trunk: null };
+    if (isDemoSession || !BACKEND_URL) {
+      const info = { configured: false, demo: true, baseUrl: 'https://backend-voicebot-stg.botnoigroup.com', settings: botnoi, agents: [], trunk: null };
       setBotnoiStatus(info);
       return info;
     }
@@ -366,7 +373,7 @@ export function DataProvider({ children }) {
       persistLocal({ botnoi: info.settings });
     }
     return info;
-  }, [botnoi, persistLocal]);
+  }, [botnoi, persistLocal, isDemoSession]);
 
   const saveBotnoi = useCallback(
     async (next) => {
@@ -381,8 +388,8 @@ export function DataProvider({ children }) {
 
   const syncBotnoiAgent = useCallback(
     async (overrides = {}) => {
-      if (isDemoMode) {
-        throw new Error('กรุณาเชื่อมต่อ Backend จริง (ใส่ BOTNOI_API_KEY ใน backend/.env) ก่อนซิงก์ Agent ไปยัง Botnoi');
+      if (isDemoSession) {
+        throw new Error('กำลังอยู่ในโหมดเดโม — กรุณาล็อกอินด้วยบัญชีพนักงานจริงเพื่อซิงก์ Agent ไปยัง Botnoi');
       }
       const res = await backendRequest('/api/botnoi/agents/sync', { method: 'POST', body: overrides });
       if (res?.settings) {
@@ -391,7 +398,7 @@ export function DataProvider({ children }) {
       }
       return res;
     },
-    [persistLocal],
+    [persistLocal, isDemoSession],
   );
 
   const placeBotnoiCall = useCallback(
@@ -421,7 +428,7 @@ export function DataProvider({ children }) {
   }, []);
 
   const purgeOldAudioDemo = useCallback(async () => {
-    if (!isDemoMode) {
+    if (!isDemoSession) {
       const res = await backendRequest('/api/pdpa/purge', { method: 'POST' });
       await load();
       return Number(res.purgedCount || 0);
@@ -439,7 +446,7 @@ export function DataProvider({ children }) {
       );
     }
     return targetIds.size;
-  }, [calls, load]);
+  }, [calls, load, isDemoSession]);
 
   const value = useMemo(
     () => ({

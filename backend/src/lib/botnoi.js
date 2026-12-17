@@ -37,6 +37,97 @@ export function parseBotnoiTranscript(rawText) {
   return items;
 }
 
+const WRONG_PERSON_CUSTOMER_RE =
+  /(ไม่ใช่|ผิดเบอร์|โทรผิด|ไม่อยู่|ไม่ได้อยู่|ฝากเครื่อง|ฝากโทรศัพท์|ไม่รู้จัก|น้องชาย|น้องสาว|พี่ชาย|พี่สาว|ภรรยา|สามี|คุณแม่|คุณพ่อ|ลูกชาย|ลูกสาว)/;
+const WRONG_PERSON_BOT_RE = /(ความปลอดภัยของข้อมูลส่วนบุคคล|ขอวางสายก่อนนะคะ)/;
+const PAID_ALREADY_RE = /(จ่ายแล้ว|โอนแล้ว|ชำระแล้ว|ส่งสลิปแล้ว|เพิ่งโอน|โอนไปเมื่อ|จ่ายไปเมื่อ|เคลียร์ยอดแล้ว)/;
+const POSTPONE_RE = /(ขอเลื่อน|เลื่อนเป็น|เลื่อนไป|เลื่อนออก|จ่ายช้า|โอนช้า|เงินยังไม่เข้า|เงินเข้าช้า|ไม่ทัน|ขอผัด|ผ่อนผัน)/;
+const CONFIRM_ON_TIME_RE = /(สะดวก|ได้ครับ|ได้ค่ะ|ตกลง|พรุ่งนี้|โอนให้|ทันครับ|ทันค่ะ|รับทราบ|โอเค|จ่ายทัน|ตามกำหนด)/;
+
+/**
+ * วิเคราะห์บทสนทนาภาษาไทยหลังวางสาย เพื่อแยกเคสไม่ใช่เจ้าตัว (PDPA Gate)
+ * และสรุปเจตนาการชำระ (payment_intent + summary) โดยอัตโนมัติ
+ */
+export function analyzeThaiTranscript(
+  transcript = [],
+  { borrowerName = 'ผู้กู้', contractNo = '', loanType = '', amountDue = null, endedBy = '' } = {},
+) {
+  const list = Array.isArray(transcript) ? transcript : [];
+  const customerTurns = list.filter((t) => t?.role === 'customer' && t.text).map((t) => t.text.trim());
+  const botTurns = list.filter((t) => t?.role === 'bot' && t.text).map((t) => t.text.trim());
+  const allCustomerText = customerTurns.join(' ');
+  const allBotText = botTurns.join(' ');
+  const firstCustomerReply = customerTurns[0] || '';
+
+  const amountLabel =
+    amountDue !== null && amountDue !== undefined && Number.isFinite(Number(amountDue))
+      ? ` ยอด ${Number(amountDue).toLocaleString('th-TH')} บาท`
+      : '';
+  const loanLabel = loanType ? `สินเชื่อ${loanType}` : 'สินเชื่อ';
+  const contractLabel = contractNo ? ` เลขที่ ${contractNo}` : '';
+
+  // 1. ด่าน PDPA: ผู้รับสายไม่ใช่เจ้าของสัญญา
+  if (
+    WRONG_PERSON_BOT_RE.test(allBotText) ||
+    (firstCustomerReply && WRONG_PERSON_CUSTOMER_RE.test(firstCustomerReply) && !/ใช่(ครับ|ค่ะ|จ้ะ)/.test(firstCustomerReply))
+  ) {
+    return {
+      identityVerified: false,
+      callStatus: 'wrong_person',
+      paymentIntent: 'ไม่ใช่เจ้าตัว (วางสายตาม PDPA)',
+      summary: `ผู้รับสายแจ้งว่าไม่ใช่${borrowerName} บอทจึงยุติการสนทนาอย่างสุภาพทันทีโดยไม่เปิดเผยยอดชำระและข้อมูลสัญญาตามนโยบาย PDPA`,
+    };
+  }
+
+  // 2. ลูกค้าแจ้งว่าโอนหรือชำระเงินแล้ว
+  if (PAID_ALREADY_RE.test(allCustomerText)) {
+    return {
+      identityVerified: true,
+      callStatus: 'answered',
+      paymentIntent: 'แจ้งชำระแล้ว (รอตรวจสอบยอด)',
+      summary: `${borrowerName} ยืนยันตัวตนผ่าน และแจ้งว่าได้ชำระค่างวด${loanLabel}${contractLabel}${amountLabel} เรียบร้อยแล้ว แนะนำฝ่ายบัญชีตรวจสอบยอดรับโอน`,
+    };
+  }
+
+  // 3. ลูกค้าขอเลื่อนกำหนดชำระ
+  if (POSTPONE_RE.test(allCustomerText)) {
+    return {
+      identityVerified: true,
+      callStatus: 'answered',
+      paymentIntent: 'ขอเลื่อนชำระ',
+      summary: `${borrowerName} ยืนยันตัวตนผ่าน รับทราบยอด${loanLabel}${contractLabel}${amountLabel} แต่แจ้งขอเลื่อนกำหนดชำระ แนะนำเจ้าหน้าที่ InnoHome ติดต่อกลับเพื่อยืนยันวันนัดชำระ`,
+    };
+  }
+
+  // 4. ลูกค้ายืนยันสะดวกชำระตามกำหนด
+  if (CONFIRM_ON_TIME_RE.test(allCustomerText)) {
+    return {
+      identityVerified: true,
+      callStatus: 'answered',
+      paymentIntent: 'ยืนยันชำระตรงเวลา',
+      summary: `${borrowerName} ยืนยันตัวตนผ่าน รับทราบกำหนดชำระค่างวด${loanLabel}${contractLabel}${amountLabel} และยืนยันสะดวกชำระภายในกำหนด`,
+    };
+  }
+
+  // 5. มีบทสนทนาแต่ไม่เข้าคำสำคัญเฉพาะเจาะจง
+  if (customerTurns.length > 0) {
+    const snippet = customerTurns[customerTurns.length - 1].slice(0, 90);
+    return {
+      identityVerified: true,
+      callStatus: 'answered',
+      paymentIntent: 'รับสายแล้ว (รอเจ้าหน้าที่ตรวจสอบ)',
+      summary: `${borrowerName} รับสายและสนทนากับบอท (${list.length} ประโยค) คำตอบล่าสุด: "${snippet}"`,
+    };
+  }
+
+  return {
+    identityVerified: false,
+    callStatus: 'answered',
+    paymentIntent: 'รับสาย (ไม่มีเสียงตอบกลับ)',
+    summary: `ปลายทางรับสายผ่าน Botnoi (วางสายโดย: ${endedBy || 'remote_party'}) แต่ไม่พบข้อความเสียงตอบกลับจากผู้รับสาย`,
+  };
+}
+
 /**
  * ตรวจสอบลายเซ็น Webhook V2 ของ Botnoi:
  * Signed string = `${timestamp}.${deliveryId}.${rawBody}`

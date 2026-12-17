@@ -5,6 +5,7 @@ import handler, { createApp } from '../src/app.js';
 import { createMemoryRepo, isUuid } from '../src/lib/repo.js';
 import { createWebhookClient } from '../src/lib/webhook.js';
 import {
+  analyzeThaiTranscript,
   createBotnoiClient,
   parseBotnoiTranscript,
   signBotnoiWebhookV2,
@@ -549,4 +550,46 @@ test('สายที่ Botnoi ปฏิเสธก่อนโทรออก
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('analyzeThaiTranscript แยกเคสไม่ใช่เจ้าตัว (PDPA) และสรุปเจตนาการชำระภาษาไทยถูกต้อง', () => {
+  const wrong = analyzeThaiTranscript(
+    [
+      { role: 'bot', text: 'ขอเรียนสายคุณกฤษฎา ถูกต้องไหมคะ' },
+      { role: 'customer', text: 'ไม่ใช่ครับ ผมเป็นน้องชาย พี่เขาไม่อยู่ครับ' },
+      { role: 'bot', text: 'ต้องขออภัยค่ะ เพื่อความปลอดภัยของข้อมูลส่วนบุคคล ขอวางสายก่อนนะคะ' },
+    ],
+    { borrowerName: 'คุณกฤษฎา', contractNo: 'IH-TEST-001', loanType: 'ขายฝาก', amountDue: 30000 },
+  );
+  assert.equal(wrong.identityVerified, false);
+  assert.equal(wrong.callStatus, 'wrong_person');
+  assert.match(wrong.paymentIntent, /ไม่ใช่เจ้าตัว/);
+
+  const postpone = analyzeThaiTranscript(
+    [
+      { role: 'bot', text: 'ขอเรียนสายคุณกฤษฎา ถูกต้องไหมคะ' },
+      { role: 'customer', text: 'ใช่ครับ ผมเอง' },
+      { role: 'customer', text: 'พอดีเงินเข้าช้า ขอเลื่อนไปอีก 2 วันนะครับ' },
+    ],
+    { borrowerName: 'คุณกฤษฎา', contractNo: 'IH-TEST-001', loanType: 'ขายฝาก', amountDue: 30000 },
+  );
+  assert.equal(postpone.identityVerified, true);
+  assert.equal(postpone.paymentIntent, 'ขอเลื่อนชำระ');
+  assert.match(postpone.summary, /30,000 บาท/);
+
+  const paid = analyzeThaiTranscript(
+    [
+      { role: 'customer', text: 'ใช่ครับ ผมโอนแล้วเมื่อเช้า ส่งสลิปแล้วครับ' },
+    ],
+    { borrowerName: 'คุณกฤษฎา', contractNo: 'IH-TEST-001', loanType: 'ขายฝาก', amountDue: 30000 },
+  );
+  assert.equal(paid.paymentIntent, 'แจ้งชำระแล้ว (รอตรวจสอบยอด)');
+
+  const onTime = analyzeThaiTranscript(
+    [
+      { role: 'customer', text: 'ครับ สะดวกโอนให้พรุ่งนี้เช้าครับ' },
+    ],
+    { borrowerName: 'คุณกฤษฎา', contractNo: 'IH-TEST-001', loanType: 'ขายฝาก', amountDue: 30000 },
+  );
+  assert.equal(onTime.paymentIntent, 'ยืนยันชำระตรงเวลา');
 });

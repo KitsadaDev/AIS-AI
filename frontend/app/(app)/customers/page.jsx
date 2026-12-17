@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useData } from '@/lib/store.jsx';
-import { isDemoMode } from '@/lib/supabase.js';
+import { useAuth } from '@/lib/auth.jsx';
 import { PhoneIcon, SearchIcon, UploadIcon } from '@/components/Icons.jsx';
 import { LoanTypeTag } from '@/components/ui.jsx';
 import { buildBorrowersTemplateCsv, parseBorrowersCsv } from '@/lib/csv.js';
@@ -28,6 +28,7 @@ function createEmptyForm() {
 export default function BorrowersPage() {
   const router = useRouter();
   const fileRef = useRef(null);
+  const { isDemoSession } = useAuth();
   const { borrowers, campaign, botnoi, upsertBorrowers, deleteBorrower, simulateOutboundCall, placeBotnoiCall } = useData();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
@@ -161,7 +162,7 @@ export default function BorrowersPage() {
       setErrMsg('สัญญานี้ชำระแล้ว ระบบจะข้ามการโทรแจ้งเตือนอัตโนมัติ');
       return;
     }
-    if (!isDemoMode && botnoi?.agentId) {
+    if (!isDemoSession && botnoi?.agentId) {
       try {
         await placeBotnoiCall(b);
         router.push('/dashboard');

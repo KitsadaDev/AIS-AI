@@ -3,7 +3,7 @@ import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createMemoryRepo, createPostgresRepo, createSupabaseRepo, hasRealDatabaseUrl } from './lib/repo.js';
 import { createWebhookClient, buildWebhookPayload } from './lib/webhook.js';
-import { createBotnoiClient, verifyBotnoiWebhookV2 } from './lib/botnoi.js';
+import { analyzeThaiTranscript, createBotnoiClient, verifyBotnoiWebhookV2 } from './lib/botnoi.js';
 import {
   bangkokDateString,
   getBotnoiSettings,
@@ -288,14 +288,30 @@ export function createApp({ config = loadConfig(), repo, webhook, botnoi } = {})
         ];
         await repo.updateCall(matchedCall.id, { transcript: nextTranscript });
       } else if (v2Event === 'conversation.closed' || body.type === 'conversation.closed' || body.summary || body.transcript) {
-        await saveCallResult(repo, webhook, config, matchedCall.id, {
-          call_status: body.call_status || 'answered',
-          summary: body.summary || matchedCall.summary,
-          payment_intent: body.payment_intent || matchedCall.payment_intent,
-          transcript: Array.isArray(body.transcript) ? body.transcript : matchedCall.transcript,
-          recording_url: body.recording_url || matchedCall.recording_url,
-          ended_at: body.data?.closed_at || body.ended_at || new Date().toISOString(),
+        const finalTranscript = Array.isArray(body.transcript) ? body.transcript : matchedCall.transcript || [];
+        const analysis = analyzeThaiTranscript(finalTranscript, {
+          borrowerName: matchedCall.borrower_name,
+          contractNo: matchedCall.contract_no,
+          loanType: matchedCall.loan_type,
+          amountDue: matchedCall.amount_due,
         });
+        if (!body.call_status && analysis.callStatus === 'wrong_person') {
+          await recordVerification(
+            repo,
+            matchedCall.id,
+            { verified: false, transcript: finalTranscript },
+            { webhookClient: webhook, config },
+          );
+        } else {
+          await saveCallResult(repo, webhook, config, matchedCall.id, {
+            call_status: body.call_status || 'answered',
+            summary: body.summary || matchedCall.summary || analysis.summary,
+            payment_intent: body.payment_intent || matchedCall.payment_intent || analysis.paymentIntent,
+            transcript: finalTranscript,
+            recording_url: body.recording_url || matchedCall.recording_url,
+            ended_at: body.data?.closed_at || body.ended_at || new Date().toISOString(),
+          });
+        }
       }
     }
 

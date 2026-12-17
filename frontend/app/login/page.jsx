@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth.jsx';
-import { isDemoMode } from '@/lib/supabase.js';
 import { Brand, SoundWaves } from '@/components/Brand.jsx';
 import { BlurFadeText, ShimmerButton } from '@/components/MotionUI.jsx';
 
@@ -106,17 +105,13 @@ export default function LoginPage() {
             {busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}
           </button>
 
-          {isDemoMode && (
-            <>
-              <div className="divider"><span>หรือทดลองใช้งานทันที</span></div>
-              <ShimmerButton className="btn btn-brand btn-block" onClick={enterDemo}>
-                เข้าสู่โหมดเดโม (บัญชีคุณชญาภา · InnoHome) →
-              </ShimmerButton>
-              <p className="small muted center" style={{ lineHeight: 1.65 }}>
-                ทดลองดู Dashboard, บอร์ดสถานะการโทร, ทดลองโทรออกจำลอง, นำเข้าผู้กู้ CSV และตั้งค่า Webhook / PDPA ได้ทันที
-              </p>
-            </>
-          )}
+          <div className="divider"><span>หรือทดลองใช้งานทันที (ไม่ต้องใช้รหัสผ่าน)</span></div>
+          <ShimmerButton className="btn btn-brand btn-block" onClick={enterDemo}>
+            เข้าสู่โหมดเดโม (บัญชีคุณชญาภา · InnoHome) →
+          </ShimmerButton>
+          <p className="small muted center" style={{ lineHeight: 1.65 }}>
+            โหมดเดโมใช้ชุดข้อมูลตัวอย่างแยกต่างหาก ไม่กระทบฐานข้อมูลจริง — ทดลองดู Dashboard, จำลองโทรออกเสียงภาษาไทย, นำเข้า CSV และทดสอบ Webhook / PDPA ได้ทันที
+          </p>
         </form>
       </section>
     </div>

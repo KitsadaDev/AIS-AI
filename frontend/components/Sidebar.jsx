@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { GridIcon, KanbanIcon, LogoutIcon, MicIcon, SettingsIcon, UsersIcon } from './Icons.jsx';
 import { Brand, BrandMark, SoundWaves } from './Brand.jsx';
-import { isDemoMode } from '@/lib/supabase.js';
 import { displayName, useAuth } from '@/lib/auth.jsx';
 import { useData } from '@/lib/store.jsx';
 import { MONTHLY_MINUTES, monthMinutesUsed } from '@/lib/format.js';
@@ -21,7 +20,7 @@ export const APP_LINKS = [
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, isDemoSession, signOut } = useAuth();
   const { calls = [], borrowers = [], campaign } = useData();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
@@ -128,7 +127,7 @@ export default function Sidebar() {
           </div>
           <span className="bot-usage-note">ใช้ไปแล้ว {usedMinutes} นาที · แพ็กเกจ Starter</span>
         </div>
-        {isDemoMode && <span className="demo-badge">โหมดข้อมูลตัวอย่าง</span>}
+        {isDemoSession && <span className="demo-badge">โหมดข้อมูลตัวอย่าง</span>}
       </div>
 
       <div className="user-box">

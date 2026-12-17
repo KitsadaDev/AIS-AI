@@ -15,6 +15,14 @@ function readDemoUser() {
   }
 }
 
+function clearDemoUser() {
+  try {
+    sessionStorage.removeItem(DEMO_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
@@ -26,17 +34,28 @@ export function AuthProvider({ children }) {
       return undefined;
     }
     supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
+      if (data.session?.user) {
+        clearDemoUser();
+        setUser(data.session.user);
+      } else {
+        setUser(readDemoUser());
+      }
       setReady(true);
     });
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+      if (session?.user) {
+        clearDemoUser();
+        setUser(session.user);
+      } else {
+        setUser(readDemoUser());
+      }
     });
     return () => data.subscription.unsubscribe();
   }, []);
 
   const signIn = useCallback(async (email, password) => {
     if (isDemoMode) throw new Error('ยังไม่ได้ต่อ Supabase กรุณากด "เข้าสู่โหมดเดโม"');
+    clearDemoUser();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       throw new Error(error.message === 'Invalid login credentials' ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' : error.message);
@@ -46,6 +65,7 @@ export function AuthProvider({ children }) {
   const enterDemo = useCallback(() => {
     const demo = {
       id: 'demo-innohome',
+      isDemo: true,
       email: 'chayapha@inno-brand.com',
       user_metadata: { name: 'คุณชญาภา วิมลเศรษฐ · InnoHome' },
     };
@@ -58,19 +78,20 @@ export function AuthProvider({ children }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (isDemoMode) {
-      try {
-        sessionStorage.removeItem(DEMO_KEY);
-      } catch {
-        /* ignore */
-      }
-      setUser(null);
-      return;
+    const wasDemo = Boolean(user?.isDemo || user?.id === 'demo-innohome');
+    clearDemoUser();
+    setUser(null);
+    if (!isDemoMode && !wasDemo) {
+      await supabase.auth.signOut();
     }
-    return supabase.auth.signOut();
-  }, []);
+  }, [user]);
 
-  const value = useMemo(() => ({ user, ready, signIn, signOut, enterDemo }), [user, ready, signIn, signOut, enterDemo]);
+  const isDemoSession = isDemoMode || Boolean(user?.isDemo || user?.id === 'demo-innohome');
+
+  const value = useMemo(
+    () => ({ user, ready, isDemoSession, signIn, signOut, enterDemo }),
+    [user, ready, isDemoSession, signIn, signOut, enterDemo],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

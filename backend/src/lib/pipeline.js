@@ -7,6 +7,7 @@ import {
 import { normalizePhone } from './phone.js';
 import { buildWebhookPayload } from './webhook.js';
 import {
+  analyzeThaiTranscript,
   buildInnoHomeAgentPayload,
   formatBangkokSlashDate,
   parseBotnoiTranscript,
@@ -430,21 +431,43 @@ export async function syncBotnoiCallStatus(repo, botnoiClient, webhookClient, co
     }
   }
 
+  const pdpa = await getPdpaSettings(repo);
   const recordingProxyUrl = logPath
     ? `${config?.publicBackendUrl || ''}/api/botnoi/audio?file_path=${encodeURIComponent(logPath)}`
     : call.recording_url;
 
+  const analysis = analyzeThaiTranscript(transcript, {
+    borrowerName: call.borrower_name,
+    contractNo: call.contract_no,
+    loanType: call.loan_type,
+    amountDue: call.amount_due,
+    endedBy: remote.ended_by,
+  });
+
+  if (analysis.callStatus === 'wrong_person') {
+    await repo.updateCall(call.id, {
+      external_log_path: logPath,
+      recording_url: pdpa.maskUnverifiedAudio ? null : recordingProxyUrl,
+      ended_at: remote.completed_at || new Date().toISOString(),
+    });
+    const updated = await recordVerification(
+      repo,
+      call.id,
+      { verified: false, transcript },
+      { webhookClient, config },
+    );
+    return { call: updated, botnoi: remote };
+  }
+
   await repo.updateCall(call.id, {
-    identity_verified: true,
+    identity_verified: analysis.identityVerified,
     external_log_path: logPath,
   });
 
   const updated = await saveCallResult(repo, webhookClient, config, call.id, {
     call_status: 'answered',
-    payment_intent: call.payment_intent || 'สนทนาเสร็จสิ้นผ่าน Botnoi Voicebot',
-    summary:
-      call.summary ||
-      `โทรออกผ่าน Botnoi สำเร็จ (วางสายโดย: ${remote.ended_by || 'unknown'}) · ถอดข้อความ ${transcript.length} ประโยค`,
+    payment_intent: call.payment_intent || analysis.paymentIntent,
+    summary: call.summary || analysis.summary,
     transcript,
     recording_url: recordingProxyUrl,
     ended_at: remote.completed_at || new Date().toISOString(),

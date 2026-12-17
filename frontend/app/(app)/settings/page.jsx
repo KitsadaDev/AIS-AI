@@ -50,6 +50,8 @@ export default function SettingsPage() {
         setNotice(
           `เชื่อมต่อ Botnoi สำเร็จ · บัญชี ${info.account?.username || info.account?.email || '-'} · พบ ${info.agents?.length || 0} Agent`,
         );
+      } else if (info?.demo) {
+        setNotice('กำลังใช้งานในโหมดเดโม (ข้อมูลตัวอย่าง) — ล็อกอินด้วยบัญชีพนักงานจริงเพื่อเชื่อมต่อ Botnoi API');
       } else {
         setNotice('Backend ยังไม่ได้ใส่ BOTNOI_API_KEY — กรุณาเพิ่มคีย์จากหน้า Developers ของ Botnoi Voice Console ใน backend/.env หรือ Vercel');
       }
