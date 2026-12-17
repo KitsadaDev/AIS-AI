@@ -490,3 +490,63 @@ test('Vercel rewrite ?__vercel_path= คืนค่า req.url และ query 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('สายที่ Botnoi ปฏิเสธก่อนโทรออก (ไม่มี external_call_id) ไม่นับตัดโควตาครั้งที่โทร', async () => {
+  const repo = createMemoryRepo();
+  const borrower = await repo.upsertBorrower({
+    contract_no: 'IH-FAIL-PRE',
+    name: 'คุณทดสอบ',
+    phone: '+66812345678',
+    loan_type: 'ขายฝาก',
+    amount_due: 30000,
+    due_date: isoDayOffset(3),
+    payment_status: 'unpaid',
+  });
+
+  // จำลองประวัติสายที่เคยพังก่อนส่งถึง Botnoi (stage=failed, external_call_id=null) 2 รอบ
+  await repo.createCall({
+    borrower_id: borrower.id,
+    contract_no: borrower.contract_no,
+    borrower_name: borrower.name,
+    target_phone: borrower.phone,
+    attempt: 1,
+    max_attempts: 2,
+    stage: 'failed',
+    external_call_id: null,
+  });
+  await repo.createCall({
+    borrower_id: borrower.id,
+    contract_no: borrower.contract_no,
+    borrower_name: borrower.name,
+    target_phone: borrower.phone,
+    attempt: 2,
+    max_attempts: 2,
+    stage: 'failed',
+    external_call_id: null,
+  });
+
+  const botnoi = {
+    defaultAgentId: 'agt_test',
+    outboundPath: 'pbx',
+    placeOutboundCall: async () => ({ call_id: 'oc_retry_ok_00000000000000000000', status: 'queued' }),
+  };
+
+  const app = createApp({ config: { port: 0, frontendOrigins: [] }, repo, botnoi });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/botnoi/calls`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ borrower_id: borrower.id }),
+    });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.call.attempt, 1);
+    assert.equal(body.call.external_call_id, 'oc_retry_ok_00000000000000000000');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

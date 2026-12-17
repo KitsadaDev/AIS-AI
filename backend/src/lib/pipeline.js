@@ -307,7 +307,9 @@ export async function placeBotnoiOutboundCall(
   { borrowerId, attempt, agentId, path } = {},
 ) {
   const existingCalls = await repo.listCalls();
-  const borrowerAttempts = existingCalls.filter((c) => c.borrower_id === borrowerId).length;
+  const borrowerAttempts = existingCalls.filter(
+    (c) => c.borrower_id === borrowerId && (c.external_call_id || c.stage !== 'failed'),
+  ).length;
   const resolvedAttempt = Number(attempt || borrowerAttempts + 1);
 
   const localCall = await triggerOutboundCall(repo, {
