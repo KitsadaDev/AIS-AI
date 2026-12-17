@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMemoryRepo } from '../src/lib/repo.js';
+import http from 'node:http';
+import { createApp } from '../src/app.js';
+import { createMemoryRepo, isUuid } from '../src/lib/repo.js';
+import { createWebhookClient } from '../src/lib/webhook.js';
 import {
+  bangkokDateString,
+  daysUntil,
   listEligibleBorrowers,
   purgeExpiredPdpaData,
   recordVerification,
@@ -10,9 +15,7 @@ import {
 } from '../src/lib/pipeline.js';
 
 function isoDayOffset(days) {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  return bangkokDateString(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
 }
 
 test('คัดกรองเฉพาะผู้กู้ที่ยังไม่ชำระและครบกำหนดภายใน 3 วัน', async () => {
@@ -130,4 +133,146 @@ test('ลบไฟล์เสียงและข้อความสนท�
   assert.equal(after.pdpa_purged, true);
   assert.equal(after.recording_url, null);
   assert.deepEqual(after.transcript, []);
+});
+
+test('ส่ง Webhook เมื่อไม่ใช่เจ้าตัว (wrong_person) และคง stage เดิมพร้อม data_residency', async () => {
+  const repo = createMemoryRepo();
+  await repo.setSetting('pdpa_settings', { dataResidency: 'Thailand (Bangkok — AIS Cloud)' });
+  const borrower = await repo.upsertBorrower({
+    contract_no: 'IH-WP-01',
+    name: 'คุณวรัญญา',
+    phone: '+66845559012',
+    loan_type: 'จำนอง',
+    amount_due: 32000,
+    due_date: isoDayOffset(2),
+    payment_status: 'unpaid',
+  });
+  const call = await triggerOutboundCall(repo, { borrowerId: borrower.id, attempt: 1 });
+
+  const sentPayloads = [];
+  const mockWebhook = {
+    send: async (_url, _secret, payload) => {
+      sentPayloads.push(payload);
+      return { ok: true, status: 200 };
+    },
+  };
+
+  const updated = await recordVerification(
+    repo,
+    call.id,
+    { verified: false, transcript: [{ role: 'customer', text: 'ไม่ใช่ครับ' }] },
+    { webhookClient: mockWebhook, config: { companyWebhookUrl: 'https://example.test/wh' } },
+  );
+
+  assert.equal(updated.stage, 'wrong_person');
+  assert.ok(updated.webhook_delivered_at);
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].data_residency, 'Thailand (Bangkok — AIS Cloud)');
+  assert.equal(sentPayloads[0].call.call_status, 'wrong_person');
+});
+
+test('รองรับตั้งค่า maxRetries ได้สูงสุด 3 ครั้ง (รวม 4 ครั้ง) และคำนวณวันแบบเวลาไทย UTC+7', async () => {
+  const repo = createMemoryRepo();
+  await repo.setSetting('campaign_settings', { maxRetries: 3 });
+  const borrower = await repo.upsertBorrower({
+    contract_no: 'IH-RETRY-03',
+    name: 'คุณทดลอง โทรซ้ำ',
+    phone: '+66899990001',
+    loan_type: 'ขายฝาก',
+    amount_due: 10000,
+    due_date: isoDayOffset(1),
+    payment_status: 'unpaid',
+  });
+
+  const call4 = await triggerOutboundCall(repo, { borrowerId: borrower.id, attempt: 4 });
+  assert.equal(call4.attempt, 4);
+  assert.equal(call4.max_attempts, 4);
+
+  // 2026-12-17T18:30:00Z คือ 2026-12-18 01:30 น. เวลาไทย -> วันครบกำหนด 2026-12-18 ต้องเหลือ 0 วัน
+  const bangkokEarlyMorning = new Date('2026-12-17T18:30:00.000Z');
+  assert.equal(daysUntil('2026-12-18', bangkokEarlyMorning), 0);
+  assert.equal(daysUntil('2026-12-21', bangkokEarlyMorning), 3);
+});
+
+test('Webhook timeout และตัวตรวจสอบ UUID ทำงานถูกต้อง', async () => {
+  assert.equal(isUuid('550e8400-e29b-41d4-a716-446655440000'), true);
+  assert.equal(isUuid('not-a-uuid'), false);
+
+  const slowClient = createWebhookClient({
+    timeoutMs: 30,
+    fetchImpl: (_url, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      }),
+  });
+
+  const res = await slowClient.send('https://slow.example/wh', '', { ok: true });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /ไม่ตอบสนอง/);
+});
+
+test('API Validation และล็อกสิทธิ์เมื่อใช้ฐานข้อมูลจริง (non-memory store)', async () => {
+  const mem = createMemoryRepo();
+  const pgLikeRepo = { ...mem, kind: 'postgres', hasAuthClient: false, getUserFromToken: async () => null };
+  const app = createApp({
+    config: {
+      port: 0,
+      isProduction: true,
+      allowDevNoAuth: false,
+      frontendOrigins: ['http://localhost:3000'],
+      voicebotApiKey: 'secret-key-123',
+      dataResidencyRegion: 'Thailand (Bangkok)',
+    },
+    repo: pgLikeRepo,
+  });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const noKey = await fetch(`${base}/api/campaigns/eligible`);
+    assert.equal(noKey.status, 401);
+
+    const withKey = await fetch(`${base}/api/campaigns/eligible`, {
+      headers: { 'x-api-key': 'secret-key-123' },
+    });
+    assert.equal(withKey.status, 200);
+
+    const noStaffAuth = await fetch(`${base}/api/borrowers`);
+    assert.equal(noStaffAuth.status, 401);
+
+    const badDate = await fetch(`${base}/api/borrowers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'secret-key-123' },
+      body: JSON.stringify({
+        contract_no: 'IH-BAD-01',
+        name: 'คุณทดสอบ',
+        phone: '0812345678',
+        due_date: '2026-02-30',
+        amount_due: 1000,
+      }),
+    });
+    assert.equal(badDate.status, 400);
+
+    const negAmount = await fetch(`${base}/api/borrowers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'secret-key-123' },
+      body: JSON.stringify({
+        contract_no: 'IH-BAD-02',
+        name: 'คุณทดสอบ',
+        phone: '0812345678',
+        due_date: '2026-12-20',
+        amount_due: -500,
+      }),
+    });
+    assert.equal(negAmount.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

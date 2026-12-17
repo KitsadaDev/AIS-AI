@@ -6,21 +6,23 @@ import { useData } from '@/lib/store.jsx';
 import { PhoneIcon, SearchIcon, UploadIcon } from '@/components/Icons.jsx';
 import { LoanTypeTag } from '@/components/ui.jsx';
 import { buildBorrowersTemplateCsv, parseBorrowersCsv } from '@/lib/csv.js';
-import { daysUntilDue, formatDate, formatMoney } from '@/lib/format.js';
+import { bangkokDateString, daysUntilDue, formatDate, formatMoney } from '@/lib/format.js';
 import { formatPhone, normalizePhone } from '@/lib/phone.js';
 
-const EMPTY_FORM = {
-  contract_no: '',
-  name: '',
-  phone: '',
-  loan_type: 'ขายฝาก',
-  property_ref: '',
-  amount_due: '',
-  due_date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-  payment_status: 'unpaid',
-  is_pilot: true,
-  note: '',
-};
+function createEmptyForm() {
+  return {
+    contract_no: '',
+    name: '',
+    phone: '',
+    loan_type: 'ขายฝาก',
+    property_ref: '',
+    amount_due: '',
+    due_date: bangkokDateString(new Date(Date.now() + 3 * 86400000)),
+    payment_status: 'unpaid',
+    is_pilot: true,
+    note: '',
+  };
+}
 
 export default function BorrowersPage() {
   const router = useRouter();
@@ -29,7 +31,7 @@ export default function BorrowersPage() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(createEmptyForm);
   const [message, setMessage] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
@@ -86,41 +88,70 @@ export default function BorrowersPage() {
   async function handleCsvFile(file) {
     if (!file) return;
     setErrMsg('');
-    const text = await file.text();
-    const { rows, errors } = parseBorrowersCsv(text);
-    if (rows.length) {
-      await upsertBorrowers(rows);
-      setMessage(`นำเข้ารายชื่อผู้กู้สำเร็จ ${rows.length} รายการ`);
+    setMessage('');
+    try {
+      const text = await file.text();
+      const { rows, errors } = parseBorrowersCsv(text);
+      if (rows.length) {
+        await upsertBorrowers(rows);
+        setMessage(`นำเข้ารายชื่อผู้กู้สำเร็จ ${rows.length} รายการ`);
+      }
+      if (errors.length) setErrMsg(errors.join(' · '));
+    } catch (err) {
+      setErrMsg(err.message || 'นำเข้าไฟล์ CSV ไม่สำเร็จ');
     }
-    if (errors.length) setErrMsg(errors.join(' · '));
   }
 
   async function handleSaveForm(e) {
     e.preventDefault();
     setErrMsg('');
+    setMessage('');
     const phone = normalizePhone(form.phone);
+    const amountDue = Number(form.amount_due || 0);
     if (!form.contract_no.trim() || !form.name.trim() || !phone || !form.due_date) {
       setErrMsg('กรุณากรอกเลขที่สัญญา ชื่อผู้กู้ เบอร์มือถือไทย และวันครบกำหนดให้ครบ');
       return;
     }
-    await upsertBorrowers([
-      {
-        ...form,
-        contract_no: form.contract_no.trim(),
-        name: form.name.trim(),
-        phone,
-        amount_due: Number(form.amount_due || 0),
-      },
-    ]);
-    setModalOpen(false);
-    setForm(EMPTY_FORM);
-    setMessage('บันทึกข้อมูลผู้กู้เรียบร้อยแล้ว');
+    if (!Number.isFinite(amountDue) || amountDue < 0) {
+      setErrMsg('ยอดชำระต้องเป็นตัวเลขที่ไม่ติดลบ');
+      return;
+    }
+    try {
+      await upsertBorrowers([
+        {
+          ...form,
+          contract_no: form.contract_no.trim(),
+          name: form.name.trim(),
+          phone,
+          amount_due: amountDue,
+        },
+      ]);
+      setModalOpen(false);
+      setForm(createEmptyForm());
+      setMessage('บันทึกข้อมูลผู้กู้เรียบร้อยแล้ว');
+    } catch (err) {
+      setErrMsg(err.message || 'บันทึกข้อมูลผู้กู้ไม่สำเร็จ');
+    }
   }
 
   async function togglePaid(b) {
-    await upsertBorrowers([
-      { ...b, payment_status: b.payment_status === 'paid' ? 'unpaid' : 'paid' },
-    ]);
+    setErrMsg('');
+    try {
+      await upsertBorrowers([
+        { ...b, payment_status: b.payment_status === 'paid' ? 'unpaid' : 'paid' },
+      ]);
+    } catch (err) {
+      setErrMsg(err.message || 'เปลี่ยนสถานะการชำระไม่สำเร็จ');
+    }
+  }
+
+  async function handleDelete(id) {
+    setErrMsg('');
+    try {
+      await deleteBorrower(id);
+    } catch (err) {
+      setErrMsg(err.message || 'ลบรายชื่อผู้กู้ไม่สำเร็จ');
+    }
   }
 
   function handleCallNow(b) {
@@ -147,7 +178,7 @@ export default function BorrowersPage() {
             type="button"
             className="btn btn-brand btn-sm"
             onClick={() => {
-              setForm(EMPTY_FORM);
+              setForm(createEmptyForm());
               setModalOpen(true);
             }}
           >
@@ -279,7 +310,7 @@ export default function BorrowersPage() {
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
-                            onClick={() => deleteBorrower(b.id)}
+                            onClick={() => handleDelete(b.id)}
                           >
                             ลบ
                           </button>

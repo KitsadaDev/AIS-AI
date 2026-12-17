@@ -5,7 +5,7 @@ export function buildWebhookPayload(call, prefs = {}) {
     event: 'voicebot.call.completed',
     provider: 'AIS_AI_VOICE_BOT',
     tenant: 'INNOVESTOR_INNOHOME',
-    data_residency: 'Thailand (Bangkok)',
+    data_residency: prefs.dataResidency || 'Thailand (Bangkok)',
     call: {
       id: call.id,
       contract_no: call.contract_no,
@@ -35,7 +35,7 @@ export function signWebhookPayload(rawBody, secret) {
   return crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
 }
 
-export function createWebhookClient({ defaultUrl = '', defaultSecret = '', fetchImpl = fetch } = {}) {
+export function createWebhookClient({ defaultUrl = '', defaultSecret = '', fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
   return {
     configured: Boolean(defaultUrl),
 
@@ -56,8 +56,16 @@ export function createWebhookClient({ defaultUrl = '', defaultSecret = '', fetch
         headers['X-InnoHome-Signature'] = `sha256=${signWebhookPayload(raw, signingKey)}`;
       }
 
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
       try {
-        const res = await fetchImpl(url, { method: 'POST', headers, body: raw });
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers,
+          body: raw,
+          signal: controller.signal,
+        });
         if (!res.ok) {
           return {
             ok: false,
@@ -67,10 +75,15 @@ export function createWebhookClient({ defaultUrl = '', defaultSecret = '', fetch
         }
         return { ok: true, status: res.status };
       } catch (err) {
+        const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
         return {
           ok: false,
-          error: `ไม่สามารถเชื่อมต่อ Webhook ปลายทางได้ (${err.message || 'network error'})`,
+          error: isTimeout
+            ? `Webhook ปลายทางไม่ตอบสนองภายใน ${Math.round(timeoutMs / 1000)} วินาที`
+            : `ไม่สามารถเชื่อมต่อ Webhook ปลายทางได้ (${err.message || 'network error'})`,
         };
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

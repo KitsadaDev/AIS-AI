@@ -5,10 +5,12 @@ import { useData } from '@/lib/store.jsx';
 import { CheckIcon, ShieldIcon, WebhookIcon } from '@/components/Icons.jsx';
 
 export default function SettingsPage() {
-  const { webhook, pdpa, saveWebhook, savePdpa, purgeOldAudioDemo } = useData();
+  const { webhook, pdpa, saveWebhook, savePdpa, testWebhook, purgeOldAudioDemo } = useData();
   const [whForm, setWhForm] = useState(webhook);
   const [pdpaForm, setPdpaForm] = useState(pdpa);
   const [notice, setNotice] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+  const [testingWh, setTestingWh] = useState(false);
 
   useEffect(() => {
     setWhForm(webhook);
@@ -20,27 +22,60 @@ export default function SettingsPage() {
 
   async function handleSaveWebhook(e) {
     e.preventDefault();
-    await saveWebhook(whForm);
-    setNotice('บันทึกการตั้งค่า Webhook ของระบบ InnoHome เรียบร้อยแล้ว');
+    setErrMsg('');
+    setNotice('');
+    try {
+      await saveWebhook(whForm);
+      setNotice('บันทึกการตั้งค่า Webhook ของระบบ InnoHome เรียบร้อยแล้ว');
+    } catch (err) {
+      setErrMsg(err.message || 'บันทึกการตั้งค่า Webhook ไม่สำเร็จ');
+    }
   }
 
-  function handleTestWebhook() {
-    setNotice(`ส่งข้อมูลทดสอบเข้า ${whForm.url || 'Webhook URL'} สำเร็จ (HTTP 200 OK · โหมดเดโม)`);
+  async function handleTestWebhook() {
+    setErrMsg('');
+    setNotice('');
+    setTestingWh(true);
+    try {
+      await saveWebhook(whForm);
+      const res = await testWebhook();
+      setNotice(
+        res?.demo
+          ? `ส่งข้อมูลทดสอบเข้า ${whForm.url || 'Webhook URL'} สำเร็จ (HTTP 200 OK · โหมดเดโม)`
+          : `ส่งข้อมูลทดสอบเข้า ${whForm.url || 'Webhook URL'} สำเร็จ (HTTP ${res?.status || 200})`,
+      );
+    } catch (err) {
+      setErrMsg(err.message || 'ทดสอบส่ง Webhook ไม่สำเร็จ');
+    } finally {
+      setTestingWh(false);
+    }
   }
 
   async function handleSavePdpa(e) {
     e.preventDefault();
-    await savePdpa(pdpaForm);
-    setNotice(`บันทึกนโยบาย PDPA แล้ว · ลบไฟล์เสียงและข้อความอัตโนมัติทุก ${pdpaForm.audioRetentionDays} วัน`);
+    setErrMsg('');
+    setNotice('');
+    try {
+      await savePdpa(pdpaForm);
+      setNotice(`บันทึกนโยบาย PDPA แล้ว · ลบไฟล์เสียงและข้อความอัตโนมัติทุก ${pdpaForm.audioRetentionDays} วัน`);
+    } catch (err) {
+      setErrMsg(err.message || 'บันทึกนโยบาย PDPA ไม่สำเร็จ');
+    }
   }
 
-  function handlePurgeNow() {
-    const count = purgeOldAudioDemo();
-    setNotice(
-      count > 0
-        ? `ลบไฟล์เสียงและข้อความสนทนาตามนโยบาย PDPA สำเร็จ ${count} รายการ`
-        : 'ไม่มีไฟล์เสียงหรือข้อความค้างลบในระบบ',
-    );
+  async function handlePurgeNow() {
+    setErrMsg('');
+    setNotice('');
+    try {
+      const count = await purgeOldAudioDemo();
+      setNotice(
+        count > 0
+          ? `ลบไฟล์เสียงและข้อความสนทนาตามนโยบาย PDPA สำเร็จ ${count} รายการ`
+          : 'ไม่มีไฟล์เสียงหรือข้อความค้างลบในระบบ',
+      );
+    } catch (err) {
+      setErrMsg(err.message || 'ลบไฟล์เสียง/ข้อความไม่สำเร็จ');
+    }
   }
 
   const sampleJson = JSON.stringify(
@@ -76,6 +111,7 @@ export default function SettingsPage() {
       </header>
 
       {notice && <div className="alert" role="status">{notice}</div>}
+      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
 
       <div className="settings-grid">
         {/* Webhook / API */}
@@ -135,8 +171,8 @@ export default function SettingsPage() {
             <button type="submit" className="btn btn-brand btn-sm">
               <CheckIcon /> บันทึก Webhook
             </button>
-            <button type="button" className="btn btn-outline btn-sm" onClick={handleTestWebhook}>
-              ทดสอบส่ง Webhook ทันที
+            <button type="button" className="btn btn-outline btn-sm" onClick={handleTestWebhook} disabled={testingWh}>
+              {testingWh ? 'กำลังทดสอบส่ง…' : 'ทดสอบส่ง Webhook ทันที'}
             </button>
           </div>
 

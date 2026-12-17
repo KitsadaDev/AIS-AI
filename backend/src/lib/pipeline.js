@@ -8,16 +8,30 @@ export function httpError(status, message) {
   return err;
 }
 
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+export function bangkokDateString(date = new Date()) {
+  return new Date(date.getTime() + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function isValidIsoDate(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 function addDaysIso(iso, days) {
   const d = new Date(iso);
   d.setUTCDate(d.getUTCDate() + Number(days || 90));
   return d.toISOString();
 }
 
-function daysUntil(dueDateStr, now = new Date()) {
-  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+export function daysUntil(dueDateStr, now = new Date()) {
+  if (!isValidIsoDate(String(dueDateStr || ''))) return NaN;
+  const [ty, tm, td] = bangkokDateString(now).split('-').map(Number);
   const [y, m, d] = String(dueDateStr).split('-').map(Number);
-  if (!y || !m || !d) return NaN;
+  const todayUtc = Date.UTC(ty, tm - 1, td);
   const dueUtc = Date.UTC(y, m - 1, d);
   return Math.round((dueUtc - todayUtc) / (24 * 60 * 60 * 1000));
 }
@@ -36,9 +50,9 @@ export async function getWebhookSettings(repo, config) {
   const saved = await repo.getSetting('webhook_settings');
   return {
     ...DEFAULT_WEBHOOK_SETTINGS,
-    url: config?.companyWebhookUrl || '',
-    secret: config?.companyWebhookSecret || '',
     ...(saved || {}),
+    url: saved?.url || config?.companyWebhookUrl || '',
+    secret: saved?.secret || config?.companyWebhookSecret || '',
   };
 }
 
@@ -67,7 +81,10 @@ export async function triggerOutboundCall(repo, { borrowerId, attempt = 1 }) {
   if (borrower.payment_status === 'paid') throw httpError(400, 'สัญญานี้ชำระเงินแล้ว ระบบข้ามการโทรแจ้งเตือนอัตโนมัติ');
 
   const [campaign, pdpa] = await Promise.all([getCampaignSettings(repo), getPdpaSettings(repo)]);
-  const maxAttempts = 1 + Number(campaign.maxRetries ?? 1);
+  const maxAttempts = Math.min(5, Math.max(1, 1 + Number(campaign.maxRetries ?? 1)));
+  if (!Number.isInteger(attempt) || attempt < 1) {
+    throw httpError(400, 'จำนวนครั้งที่โทรไม่ถูกต้อง');
+  }
   if (attempt > maxAttempts) {
     throw httpError(400, `ครบจำนวนครั้งที่อนุญาตให้โทรซ้ำแล้ว (สูงสุด ${maxAttempts} ครั้ง)`);
   }
@@ -94,12 +111,12 @@ export async function triggerOutboundCall(repo, { borrowerId, attempt = 1 }) {
 }
 
 // บันทึกผลยืนยันตัวตน (PDPA Gate): หากไม่ใช่เจ้าตัว บอทวางสายทันทีโดยไม่แจ้งยอด
-export async function recordVerification(repo, callId, { verified, transcript = [] }) {
+export async function recordVerification(repo, callId, { verified, transcript = [] }, { webhookClient, config } = {}) {
   const call = await repo.getCall(callId);
   if (!call) throw httpError(404, 'ไม่พบประวัติสายโทรออก');
 
   if (!verified) {
-    return repo.updateCall(callId, {
+    const updated = await repo.updateCall(callId, {
       identity_verified: false,
       call_status: 'wrong_person',
       stage: 'wrong_person',
@@ -108,6 +125,13 @@ export async function recordVerification(repo, callId, { verified, transcript = 
       transcript,
       ended_at: new Date().toISOString(),
     });
+    if (webhookClient) {
+      const prefs = await getWebhookSettings(repo, config);
+      if (prefs.url) {
+        return pushCallToWebhook(repo, webhookClient, config, callId);
+      }
+    }
+    return updated;
   }
 
   return repo.updateCall(callId, {
@@ -118,17 +142,37 @@ export async function recordVerification(repo, callId, { verified, transcript = 
 }
 
 // ส่งผลลัพธ์สายเข้า Webhook ของบริษัท InnoHome
-export async function pushCallToWebhook(repo, webhookClient, config, callId) {
+export async function pushCallToWebhook(repo, webhookClient, config, callId, { force = false } = {}) {
   const call = await repo.getCall(callId);
   if (!call) throw httpError(404, 'ไม่พบประวัติสายโทรออก');
 
-  const prefs = await getWebhookSettings(repo, config);
-  const payload = buildWebhookPayload(call, prefs);
+  const [prefs, pdpa] = await Promise.all([getWebhookSettings(repo, config), getPdpaSettings(repo)]);
+
+  if (
+    !force &&
+    Array.isArray(prefs.events) &&
+    prefs.events.length > 0 &&
+    call.call_status &&
+    !prefs.events.includes(call.call_status)
+  ) {
+    return call;
+  }
+
+  const payload = buildWebhookPayload(call, {
+    ...prefs,
+    dataResidency: pdpa.dataResidency || config?.dataResidencyRegion || 'Thailand (Bangkok)',
+  });
   const result = await webhookClient.send(prefs.url, prefs.secret, payload);
 
   if (result.ok) {
+    const preservedStage =
+      call.call_status === 'retry_scheduled'
+        ? 'retry_scheduled'
+        : call.call_status === 'wrong_person'
+          ? 'wrong_person'
+          : 'sent';
     return repo.updateCall(callId, {
-      stage: call.call_status === 'retry_scheduled' ? 'retry_scheduled' : 'sent',
+      stage: preservedStage,
       webhook_error: null,
       webhook_delivered_at: new Date().toISOString(),
     });
@@ -147,15 +191,21 @@ export async function saveCallResult(repo, webhookClient, config, callId, body =
 
   const endedAt = body.ended_at || new Date().toISOString();
 
-  // กรณีไม่รับสายและยังโทรซ้ำได้อีก 1 ครั้ง
+  // กรณีไม่รับสายและยังโทรซ้ำได้อีก
   if (body.call_status === 'no_answer' && call.attempt < call.max_attempts) {
     const updated = await repo.updateCall(callId, {
       call_status: 'retry_scheduled',
       stage: 'retry_scheduled',
-      payment_intent: 'ไม่รับสาย (ตั้งคิวโทรซ้ำครั้งที่ 2)',
+      payment_intent: `ไม่รับสาย (ตั้งคิวโทรซ้ำครั้งที่ ${call.attempt + 1})`,
       summary: body.summary || `ลูกค้าไม่รับสายในการโทรครั้งที่ ${call.attempt}/${call.max_attempts} ระบบตั้งคิวโทรซ้ำอัตโนมัติอีก 1 ครั้ง`,
       ended_at: endedAt,
     });
+    if (webhookClient) {
+      const prefs = await getWebhookSettings(repo, config);
+      if (prefs.url) {
+        return pushCallToWebhook(repo, webhookClient, config, callId);
+      }
+    }
     return updated;
   }
 

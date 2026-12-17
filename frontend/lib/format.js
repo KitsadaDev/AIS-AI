@@ -1,5 +1,18 @@
 export const MONTHLY_MINUTES = 150; // แพ็กเกจ Starter 150 นาที/เดือน (เหมาะกับ 40–60 สาย/เดือน · ~100 นาที/เดือน)
 
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+export function bangkokDateString(date = new Date()) {
+  return new Date(date.getTime() + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function isValidIsoDate(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export function durationSec(call) {
   if (!call?.ended_at || !call?.started_at) return 0;
   return Math.max(0, Math.round((new Date(call.ended_at) - new Date(call.started_at)) / 1000));
@@ -30,12 +43,11 @@ export function formatMoney(amount) {
   return `${n.toLocaleString('th-TH')} บาท`;
 }
 
-export function daysUntilDue(dueDateStr) {
-  if (!dueDateStr) return null;
-  const now = new Date();
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+export function daysUntilDue(dueDateStr, now = new Date()) {
+  if (!isValidIsoDate(String(dueDateStr || ''))) return null;
+  const [ty, tm, td] = bangkokDateString(now).split('-').map(Number);
   const [y, m, d] = String(dueDateStr).split('-').map(Number);
-  if (!y || !m || !d) return null;
+  const todayUtc = Date.UTC(ty, tm - 1, td);
   const dueUtc = Date.UTC(y, m - 1, d);
   return Math.round((dueUtc - todayUtc) / (24 * 60 * 60 * 1000));
 }
@@ -52,10 +64,9 @@ export function initialOf(name) {
 }
 
 export function monthMinutesUsed(calls) {
-  const now = new Date();
-  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const ym = bangkokDateString().slice(0, 7);
   const seconds = (calls || [])
-    .filter((c) => c.started_at && c.started_at.slice(0, 7) === ym)
+    .filter((c) => c.started_at && bangkokDateString(new Date(c.started_at)).slice(0, 7) === ym)
     .reduce((sum, c) => sum + durationSec(c), 0);
   return Math.ceil(seconds / 60);
 }

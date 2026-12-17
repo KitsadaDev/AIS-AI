@@ -42,6 +42,7 @@ export default function DashboardPage() {
   const [selectedId, setSelectedId] = useState(calls[0]?.id || null);
   const [playingId, setPlayingId] = useState(null);
   const [toast, setToast] = useState('');
+  const [errMsg, setErrMsg] = useState('');
 
   useEffect(() => {
     return () => {
@@ -77,14 +78,29 @@ export default function DashboardPage() {
   const unpaidPilot = borrowers.filter((b) => b.payment_status === 'unpaid' && b.is_pilot);
 
   function triggerQuickSim(scenario) {
+    setErrMsg('');
     const target = unpaidPilot[0] || borrowers.find((b) => b.payment_status === 'unpaid');
-    if (!target) return;
+    if (!target) {
+      setErrMsg('ไม่มีรายชื่อผู้กู้ที่ยังไม่ชำระ กรุณาเพิ่มผู้กู้หรือเปลี่ยนสถานะในหน้ารายชื่อผู้กู้ก่อนจำลองโทร');
+      return;
+    }
     const created = simulateOutboundCall(target, scenario);
     if (created) {
       setSelectedId(created.id);
       setFilter('all');
       setToast(`จำลองโทรออกหา ${target.name} (${target.contract_no}) เรียบร้อยแล้ว`);
       window.setTimeout(() => setToast(''), 4000);
+    }
+  }
+
+  async function handleRetryWebhook(callId) {
+    setErrMsg('');
+    try {
+      await retryWebhook(callId);
+      setToast('ส่งผลลัพธ์สายเข้า Webhook ของบริษัท InnoHome ใหม่เรียบร้อยแล้ว');
+      window.setTimeout(() => setToast(''), 4000);
+    } catch (err) {
+      setErrMsg(err.message || 'ส่ง Webhook ใหม่ไม่สำเร็จ');
     }
   }
 
@@ -124,6 +140,7 @@ export default function DashboardPage() {
       </header>
 
       {toast && <div className="alert" role="status">{toast}</div>}
+      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
 
       {/* Hero Banner */}
       <SpotlightCard as="section" tone="dark" className="hero-banner">
@@ -288,7 +305,7 @@ export default function DashboardPage() {
                     <button
                       type="button"
                       className="btn btn-dark btn-sm"
-                      onClick={() => retryWebhook(activeCall.id)}
+                      onClick={() => handleRetryWebhook(activeCall.id)}
                     >
                       <RefreshIcon /> ส่ง Webhook ใหม่
                     </button>

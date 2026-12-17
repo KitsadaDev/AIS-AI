@@ -9,6 +9,7 @@ export default function CampaignsPage() {
   const { campaign, saveCampaign } = useData();
   const [form, setForm] = useState(campaign);
   const [savedMsg, setSavedMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
   const [speakingKey, setSpeakingKey] = useState('');
 
   useEffect(() => {
@@ -25,9 +26,15 @@ export default function CampaignsPage() {
 
   async function handleSave(e) {
     e.preventDefault();
-    await saveCampaign(form);
-    setSavedMsg('บันทึกกฎการโทรออกและสคริปต์บอทเรียบร้อยแล้ว');
-    window.setTimeout(() => setSavedMsg(''), 3500);
+    setErrMsg('');
+    setSavedMsg('');
+    try {
+      await saveCampaign(form);
+      setSavedMsg('บันทึกกฎการโทรออกและสคริปต์บอทเรียบร้อยแล้ว');
+      window.setTimeout(() => setSavedMsg(''), 3500);
+    } catch (err) {
+      setErrMsg(err.message || 'บันทึกกฎการโทรไม่สำเร็จ');
+    }
   }
 
   function previewVoice(key, rawText) {
@@ -56,6 +63,7 @@ export default function CampaignsPage() {
       </header>
 
       {savedMsg && <div className="alert" role="status">{savedMsg}</div>}
+      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
 
       <form onSubmit={handleSave} className="settings-grid">
         {/* กฎการโทรออกและ Caller ID */}

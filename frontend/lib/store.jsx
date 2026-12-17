@@ -22,6 +22,29 @@ function readLocalSettings() {
   }
 }
 
+async function getAccessToken() {
+  if (!supabase) return '';
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token || '';
+}
+
+async function backendRequest(path, { method = 'GET', body } = {}) {
+  if (!BACKEND_URL) throw new Error('ยังไม่ได้ตั้งค่า NEXT_PUBLIC_BACKEND_URL');
+  const token = await getAccessToken();
+  const headers = {
+    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const res = await fetch(`${BACKEND_URL}${path}`, {
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ (HTTP ${res.status})`);
+  return json;
+}
+
 export function DataProvider({ children }) {
   const [borrowers, setBorrowers] = useState(isDemoMode ? mockBorrowers : []);
   const [calls, setCalls] = useState(isDemoMode ? mockCalls : []);
@@ -52,14 +75,22 @@ export function DataProvider({ children }) {
     setLoading(true);
     setError('');
     try {
-      const [bRes, cRes] = await Promise.all([
+      const [bRes, cRes, sRes] = await Promise.all([
         supabase.from('borrowers').select('*').order('due_date', { ascending: true }),
         supabase.from('calls').select('*').order('started_at', { ascending: false }).limit(150),
+        supabase.from('settings').select('key, value'),
       ]);
       if (bRes.error) throw new Error(bRes.error.message);
       if (cRes.error) throw new Error(cRes.error.message);
       setBorrowers(bRes.data || []);
       setCalls(cRes.data || []);
+
+      if (!sRes.error && Array.isArray(sRes.data)) {
+        const map = Object.fromEntries(sRes.data.map((row) => [row.key, row.value]));
+        if (map.campaign_settings) setCampaign((prev) => ({ ...prev, ...map.campaign_settings }));
+        if (map.webhook_settings) setWebhook((prev) => ({ ...prev, ...map.webhook_settings }));
+        if (map.pdpa_settings) setPdpa((prev) => ({ ...prev, ...map.pdpa_settings }));
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -128,19 +159,12 @@ export function DataProvider({ children }) {
       );
       return { ok: true };
     }
-    if (!BACKEND_URL) throw new Error('ยังไม่ได้ตั้งค่า NEXT_PUBLIC_BACKEND_URL');
-    const { data } = await supabase.auth.getSession();
-    const res = await fetch(`${BACKEND_URL}/api/calls/${callId}/push-webhook`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${data.session?.access_token || ''}` },
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || 'ส่ง Webhook ใหม่ไม่สำเร็จ');
+    const body = await backendRequest(`/api/calls/${callId}/push-webhook`, { method: 'POST' });
     setCalls((prev) => prev.map((c) => (c.id === callId ? { ...c, ...body } : c)));
     return body;
   }, []);
 
-  // จำลองการโทรออกจริงในโหมดเดโม (รองรับทั้ง ยืนยันตัวตนผ่าน, ไม่รับสายรอโทรซ้ำ, และ ไม่ใช่เจ้าตัว PDPA)
+  // จำลองการโทรออก (รองรับทั้ง ยืนยันตัวตนผ่าน, ไม่รับสายรอโทรซ้ำ, และ ไม่ใช่เจ้าตัว PDPA)
   const simulateOutboundCall = useCallback(
     (borrower, scenario = 'answered') => {
       if (!borrower) return null;
@@ -149,13 +173,15 @@ export function DataProvider({ children }) {
       const ended = new Date(now.getTime() + (scenario === 'answered' ? 84000 : 32000)).toISOString();
       const expires = new Date(now.getTime() + (pdpa.audioRetentionDays || 90) * 86400000).toISOString();
 
+      const maxAttempts = Math.min(5, Math.max(1, 1 + Number(campaign.maxRetries ?? 1)));
       const existingAttempts = calls.filter((c) => c.borrower_id === borrower.id).length;
-      const attempt = Math.min(2, existingAttempts + 1);
+      const attempt = Math.min(maxAttempts, existingAttempts + 1);
+      const canRetryAgain = attempt < maxAttempts;
 
       let newCall;
       if (scenario === 'wrong_person') {
         newCall = {
-          id: `sim-${Date.now()}`,
+          id: crypto.randomUUID ? crypto.randomUUID() : `sim-${Date.now()}`,
           borrower_id: borrower.id,
           contract_no: borrower.contract_no,
           borrower_name: borrower.name,
@@ -165,7 +191,7 @@ export function DataProvider({ children }) {
           amount_due: borrower.amount_due,
           due_date: borrower.due_date,
           attempt,
-          max_attempts: 1 + Number(campaign.maxRetries ?? 1),
+          max_attempts: maxAttempts,
           call_status: 'wrong_person',
           identity_verified: false,
           stage: 'wrong_person',
@@ -186,7 +212,7 @@ export function DataProvider({ children }) {
         };
       } else if (scenario === 'no_answer') {
         newCall = {
-          id: `sim-${Date.now()}`,
+          id: crypto.randomUUID ? crypto.randomUUID() : `sim-${Date.now()}`,
           borrower_id: borrower.id,
           contract_no: borrower.contract_no,
           borrower_name: borrower.name,
@@ -196,27 +222,26 @@ export function DataProvider({ children }) {
           amount_due: borrower.amount_due,
           due_date: borrower.due_date,
           attempt,
-          max_attempts: 1 + Number(campaign.maxRetries ?? 1),
-          call_status: attempt < 2 ? 'retry_scheduled' : 'no_answer',
+          max_attempts: maxAttempts,
+          call_status: canRetryAgain ? 'retry_scheduled' : 'no_answer',
           identity_verified: false,
-          stage: attempt < 2 ? 'retry_scheduled' : 'sent',
+          stage: canRetryAgain ? 'retry_scheduled' : 'sent',
           started_at: started,
           ended_at: ended,
-          payment_intent: attempt < 2 ? 'ไม่รับสาย · ตั้งคิวโทรซ้ำครั้งที่ 2' : 'ไม่รับสาย (ครบ 2 ครั้ง)',
-          summary:
-            attempt < 2
-              ? `ลูกค้าไม่รับสายในการโทรครั้งที่ 1/2 ระบบตั้งคิวโทรซ้ำอัตโนมัติอีก 1 ครั้งภายใน ${campaign.retryIntervalHours} ชั่วโมง`
-              : 'ลูกค้าไม่รับสายครบ 2 ครั้งตามเงื่อนไข ระบบส่งสถานะกลับเข้า Webhook บริษัทเพื่อให้เจ้าหน้าที่ติดตามต่อ',
+          payment_intent: canRetryAgain ? `ไม่รับสาย · ตั้งคิวโทรซ้ำครั้งที่ ${attempt + 1}` : `ไม่รับสาย (ครบ ${maxAttempts} ครั้ง)`,
+          summary: canRetryAgain
+            ? `ลูกค้าไม่รับสายในการโทรครั้งที่ ${attempt}/${maxAttempts} ระบบตั้งคิวโทรซ้ำอัตโนมัติอีก 1 ครั้งภายใน ${campaign.retryIntervalHours} ชั่วโมง`
+            : `ลูกค้าไม่รับสายครบ ${maxAttempts} ครั้งตามเงื่อนไข ระบบส่งสถานะกลับเข้า Webhook บริษัทเพื่อให้เจ้าหน้าที่ติดตามต่อ`,
           recording_url: null,
           webhook_error: null,
-          webhook_delivered_at: attempt < 2 ? null : ended,
+          webhook_delivered_at: canRetryAgain ? null : ended,
           pdpa_expires_at: expires,
           pdpa_purged: false,
           transcript: [],
         };
       } else {
         newCall = {
-          id: `sim-${Date.now()}`,
+          id: crypto.randomUUID ? crypto.randomUUID() : `sim-${Date.now()}`,
           borrower_id: borrower.id,
           contract_no: borrower.contract_no,
           borrower_name: borrower.name,
@@ -226,7 +251,7 @@ export function DataProvider({ children }) {
           amount_due: borrower.amount_due,
           due_date: borrower.due_date,
           attempt,
-          max_attempts: 1 + Number(campaign.maxRetries ?? 1),
+          max_attempts: maxAttempts,
           call_status: 'answered',
           identity_verified: true,
           stage: 'sent',
@@ -250,54 +275,93 @@ export function DataProvider({ children }) {
       }
 
       setCalls((prev) => [newCall, ...prev]);
+
+      if (!isDemoMode && supabase) {
+        supabase
+          .from('calls')
+          .insert(newCall)
+          .then(({ error: insertErr }) => {
+            if (insertErr) setError(`บันทึกประวัติสายจำลองไม่สำเร็จ: ${insertErr.message}`);
+          });
+      }
+
       return newCall;
     },
     [calls, campaign, pdpa.audioRetentionDays],
   );
 
+  const persistRemoteSetting = useCallback(async (apiPath, dbKey, value) => {
+    if (isDemoMode) return;
+    if (BACKEND_URL) {
+      await backendRequest(apiPath, { method: 'PUT', body: value });
+      return;
+    }
+    const { error: e } = await supabase
+      .from('settings')
+      .upsert({ key: dbKey, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (e) throw new Error(e.message);
+  }, []);
+
   const saveCampaign = useCallback(
     async (next) => {
       const merged = { ...campaign, ...next };
+      await persistRemoteSetting('/api/settings/campaign', 'campaign_settings', merged);
       setCampaign(merged);
       persistLocal({ campaign: merged });
       return merged;
     },
-    [campaign, persistLocal],
+    [campaign, persistLocal, persistRemoteSetting],
   );
 
   const saveWebhook = useCallback(
     async (next) => {
       const merged = { ...webhook, ...next };
+      await persistRemoteSetting('/api/settings/webhook', 'webhook_settings', merged);
       setWebhook(merged);
       persistLocal({ webhook: merged });
       return merged;
     },
-    [webhook, persistLocal],
+    [webhook, persistLocal, persistRemoteSetting],
   );
 
   const savePdpa = useCallback(
     async (next) => {
       const merged = { ...pdpa, ...next };
+      await persistRemoteSetting('/api/settings/pdpa', 'pdpa_settings', merged);
       setPdpa(merged);
       persistLocal({ pdpa: merged });
       return merged;
     },
-    [pdpa, persistLocal],
+    [pdpa, persistLocal, persistRemoteSetting],
   );
 
-  const purgeOldAudioDemo = useCallback(() => {
-    let count = 0;
-    setCalls((prev) =>
-      prev.map((c) => {
-        if (!c.pdpa_purged && (c.recording_url || c.transcript?.length)) {
-          count += 1;
-          return { ...c, recording_url: null, transcript: [], pdpa_purged: true };
-        }
-        return c;
-      }),
-    );
-    return count;
+  const testWebhook = useCallback(async () => {
+    if (isDemoMode) {
+      return { ok: true, status: 200, demo: true };
+    }
+    return backendRequest('/api/settings/webhook/test', { method: 'POST' });
   }, []);
+
+  const purgeOldAudioDemo = useCallback(async () => {
+    if (!isDemoMode) {
+      const res = await backendRequest('/api/pdpa/purge', { method: 'POST' });
+      await load();
+      return Number(res.purgedCount || 0);
+    }
+    const targetIds = new Set(
+      calls
+        .filter((c) => !c.pdpa_purged && (c.recording_url || c.transcript?.length))
+        .map((c) => c.id),
+    );
+    if (targetIds.size > 0) {
+      setCalls((prev) =>
+        prev.map((c) =>
+          targetIds.has(c.id) ? { ...c, recording_url: null, transcript: [], pdpa_purged: true } : c,
+        ),
+      );
+    }
+    return targetIds.size;
+  }, [calls, load]);
 
   const value = useMemo(
     () => ({
@@ -316,6 +380,7 @@ export function DataProvider({ children }) {
       saveCampaign,
       saveWebhook,
       savePdpa,
+      testWebhook,
       purgeOldAudioDemo,
     }),
     [
@@ -334,6 +399,7 @@ export function DataProvider({ children }) {
       saveCampaign,
       saveWebhook,
       savePdpa,
+      testWebhook,
       purgeOldAudioDemo,
     ],
   );

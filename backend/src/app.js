@@ -1,12 +1,15 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createMemoryRepo, createPostgresRepo, createSupabaseRepo, hasRealDatabaseUrl } from './lib/repo.js';
 import { createWebhookClient, buildWebhookPayload } from './lib/webhook.js';
 import {
+  bangkokDateString,
   getCampaignSettings,
   getPdpaSettings,
   getWebhookSettings,
   httpError,
+  isValidIsoDate,
   listEligibleBorrowers,
   purgeExpiredPdpaData,
   pushCallToWebhook,
@@ -16,6 +19,14 @@ import {
 } from './lib/pipeline.js';
 import { normalizePhone } from './lib/phone.js';
 
+function safeKeyEqual(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(String(a));
+  const bufB = Buffer.from(String(b));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
     ? createSupabaseRepo(config.supabaseUrl, config.supabaseServiceKey)
@@ -23,6 +34,7 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
       ? createPostgresRepo(config.databaseUrl, {
           supabaseUrl: config.supabaseUrl,
           supabaseServiceKey: config.supabaseServiceKey,
+          allowDevBypass: config.allowDevNoAuth,
         })
       : createMemoryRepo();
 
@@ -49,16 +61,31 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   app.use(express.json({ limit: '1mb' }));
 
   const requireVoicebot = (req, _res, next) => {
-    if (!config.voicebotApiKey && (repo.kind === 'memory' || repo.kind === 'postgres')) return next();
-    if (!config.voicebotApiKey || req.get('x-api-key') !== config.voicebotApiKey) {
+    if (!config.voicebotApiKey && (repo.kind === 'memory' || config.allowDevNoAuth)) return next();
+    if (!config.voicebotApiKey) {
+      throw httpError(503, 'ระบบยังไม่ได้ตั้งค่า VOICEBOT_API_KEY');
+    }
+    if (!safeKeyEqual(req.get('x-api-key'), config.voicebotApiKey)) {
       throw httpError(401, 'x-api-key ไม่ถูกต้อง');
     }
     next();
   };
 
   const requireStaff = async (req, _res, next) => {
+    if (repo.kind === 'memory' || config.allowDevNoAuth) {
+      req.user = await repo.getUserFromToken('');
+      return next();
+    }
     const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    const user = token || repo.kind === 'memory' || repo.kind === 'postgres' ? await repo.getUserFromToken(token) : null;
+    const apiKey = req.get('x-api-key') || '';
+    if (!repo.hasAuthClient && repo.kind === 'postgres') {
+      if (config.voicebotApiKey && (safeKeyEqual(apiKey, config.voicebotApiKey) || safeKeyEqual(token, config.voicebotApiKey))) {
+        req.user = { id: 'api-staff', email: 'api@inno-brand.com', user_metadata: { name: 'InnoHome API Staff' } };
+        return next();
+      }
+      throw httpError(401, 'กรุณาล็อกอิน (หรือตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Backend)');
+    }
+    const user = token ? await repo.getUserFromToken(token) : null;
     if (!user) throw httpError(401, 'กรุณาล็อกอิน');
     req.user = user;
     next();
@@ -89,10 +116,15 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   });
 
   app.patch('/api/calls/:id/verification', requireVoicebot, async (req, res) => {
-    const updated = await recordVerification(repo, req.params.id, {
-      verified: Boolean(req.body?.verified),
-      transcript: Array.isArray(req.body?.transcript) ? req.body.transcript : [],
-    });
+    const updated = await recordVerification(
+      repo,
+      req.params.id,
+      {
+        verified: Boolean(req.body?.verified),
+        transcript: Array.isArray(req.body?.transcript) ? req.body.transcript : [],
+      },
+      { webhookClient: webhook, config },
+    );
     res.json(updated);
   });
 
@@ -109,14 +141,24 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   app.post('/api/borrowers', requireStaff, async (req, res) => {
     const b = req.body || {};
     const phone = normalizePhone(b.phone);
+    const amountDue = Number(b.amount_due ?? 0);
     if (!b.contract_no || !b.name || !phone || !b.due_date) {
       throw httpError(400, 'กรุณากรอกเลขที่สัญญา ชื่อผู้กู้ เบอร์มือถือไทย และวันครบกำหนดชำระให้ครบ');
     }
+    if (!isValidIsoDate(String(b.due_date))) {
+      throw httpError(400, 'รูปแบบวันครบกำหนดชำระต้องเป็น YYYY-MM-DD');
+    }
+    if (!Number.isFinite(amountDue) || amountDue < 0) {
+      throw httpError(400, 'ยอดชำระต้องเป็นตัวเลขที่ไม่ติดลบ');
+    }
     const saved = await repo.upsertBorrower({
       ...b,
+      contract_no: String(b.contract_no).trim(),
+      name: String(b.name).trim(),
       phone,
       loan_type: b.loan_type === 'จำนอง' ? 'จำนอง' : 'ขายฝาก',
-      amount_due: Number(b.amount_due || 0),
+      payment_status: b.payment_status === 'paid' ? 'paid' : 'unpaid',
+      amount_due: amountDue,
     });
     res.status(201).json(saved);
   });
@@ -131,7 +173,7 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   });
 
   app.post('/api/calls/:id/push-webhook', requireStaff, async (req, res) => {
-    const updated = await pushCallToWebhook(repo, webhook, config, req.params.id);
+    const updated = await pushCallToWebhook(repo, webhook, config, req.params.id, { force: true });
     res.json(updated);
   });
 
@@ -159,7 +201,7 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
   });
 
   app.post('/api/settings/webhook/test', requireStaff, async (_req, res) => {
-    const prefs = await getWebhookSettings(repo, config);
+    const [prefs, pdpa] = await Promise.all([getWebhookSettings(repo, config), getPdpaSettings(repo)]);
     const samplePayload = buildWebhookPayload(
       {
         id: 'test-call-001',
@@ -169,7 +211,7 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
         caller_id: '+6621148899',
         loan_type: 'ขายฝาก',
         amount_due: 18500,
-        due_date: new Date().toISOString().slice(0, 10),
+        due_date: bangkokDateString(),
         attempt: 1,
         max_attempts: 2,
         call_status: 'answered',
@@ -181,7 +223,7 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
         started_at: new Date().toISOString(),
         ended_at: new Date().toISOString(),
       },
-      prefs,
+      { ...prefs, dataResidency: pdpa.dataResidency || config.dataResidencyRegion },
     );
     const result = await webhook.send(prefs.url, prefs.secret, samplePayload);
     if (!result.ok) throw httpError(502, result.error);
@@ -207,12 +249,23 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
-    const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
+    const isBadInput = err.type === 'entity.parse.failed' || err.code === '22P02' || err.code === '22007';
+    const status = err.status || (isBadInput ? 400 : 500);
     if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 ? 'เซิร์ฟเวอร์ขัดข้อง' : err.message });
+    const msg =
+      status >= 500
+        ? 'เซิร์ฟเวอร์ขัดข้อง'
+        : isBadInput && !err.status
+          ? 'รูปแบบข้อมูลที่ส่งมาไม่ถูกต้อง'
+          : err.message;
+    res.status(status).json({ error: msg });
   });
 
   return app;
 }
 
-export default createApp();
+let defaultApp;
+export default function handler(req, res) {
+  defaultApp ??= createApp();
+  return defaultApp(req, res);
+}

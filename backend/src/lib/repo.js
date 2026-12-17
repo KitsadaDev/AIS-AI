@@ -4,6 +4,12 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value) {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
 export function hasRealDatabaseUrl(url) {
   return Boolean(url && !url.includes('[YOUR-PASSWORD]'));
 }
@@ -13,6 +19,9 @@ function toPgPoolConfig(connectionString) {
   const needsSsl = /supabase\.(com|co)/i.test(cleanUrl) || /sslmode=require/i.test(cleanUrl);
   return {
     connectionString: cleanUrl,
+    max: 5,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
     ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   };
 }
@@ -282,7 +291,10 @@ const CALL_COLUMNS = new Set([
   'pdpa_purged',
 ]);
 
-export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServiceKey = '' } = {}) {
+export function createPostgresRepo(
+  databaseUrl,
+  { supabaseUrl = '', supabaseServiceKey = '', allowDevBypass = false } = {},
+) {
   const pool = new Pool(toPgPoolConfig(databaseUrl));
   const authClient =
     supabaseUrl && supabaseServiceKey
@@ -291,6 +303,7 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
 
   return {
     kind: 'postgres',
+    hasAuthClient: Boolean(authClient),
     pool,
 
     async ping() {
@@ -309,7 +322,10 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
         if (error || !data?.user) return null;
         return data.user;
       }
-      return { id: 'local-staff', email: 'chayapha@inno-brand.com', user_metadata: { name: 'คุณชญาภา วิมลเศรษฐ' } };
+      if (allowDevBypass) {
+        return { id: 'local-staff', email: 'chayapha@inno-brand.com', user_metadata: { name: 'คุณชญาภา วิมลเศรษฐ' } };
+      }
+      return null;
     },
 
     async listBorrowers() {
@@ -318,11 +334,13 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
     },
 
     async getBorrower(id) {
+      if (!isUuid(id)) return null;
       const { rows } = await pool.query('select * from borrowers where id = $1 limit 1', [id]);
       return normalizeBorrowerRow(rows[0] || null);
     },
 
     async upsertBorrower(data) {
+      const paymentStatus = data.payment_status === 'paid' ? 'paid' : 'unpaid';
       const { rows } = await pool.query(
         `insert into borrowers (
           contract_no, phone, name, loan_type, property_ref, amount_due, due_date, payment_status, is_pilot, note
@@ -342,11 +360,11 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
           data.contract_no,
           data.phone,
           data.name,
-          data.loan_type || 'ขายฝาก',
+          data.loan_type === 'จำนอง' ? 'จำนอง' : 'ขายฝาก',
           data.property_ref ?? null,
           Number(data.amount_due || 0),
           data.due_date,
-          data.payment_status || 'unpaid',
+          paymentStatus,
           Boolean(data.is_pilot),
           data.note ?? '',
         ],
@@ -355,7 +373,9 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
     },
 
     async deleteBorrower(id) {
-      await pool.query('delete from borrowers where id = $1', [id]);
+      if (!isUuid(id)) return false;
+      const { rowCount } = await pool.query('delete from borrowers where id = $1', [id]);
+      return rowCount > 0;
     },
 
     async listCalls() {
@@ -364,11 +384,13 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
     },
 
     async getCall(id) {
+      if (!isUuid(id)) return null;
       const { rows } = await pool.query('select * from calls where id = $1 limit 1', [id]);
       return normalizeCallRow(rows[0] || null);
     },
 
     async createCall(data) {
+      const borrowerId = isUuid(data.borrower_id) ? data.borrower_id : null;
       const { rows } = await pool.query(
         `insert into calls (
           borrower_id, contract_no, borrower_name, target_phone, caller_id,
@@ -384,7 +406,7 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
           $20, $21, $22, $23
         ) returning *`,
         [
-          data.borrower_id ?? null,
+          borrowerId,
           data.contract_no,
           data.borrower_name,
           data.target_phone,
@@ -413,6 +435,7 @@ export function createPostgresRepo(databaseUrl, { supabaseUrl = '', supabaseServ
     },
 
     async updateCall(id, patch) {
+      if (!isUuid(id)) return null;
       const entries = Object.entries(patch || {}).filter(([k]) => CALL_COLUMNS.has(k));
       if (entries.length === 0) return this.getCall(id);
 

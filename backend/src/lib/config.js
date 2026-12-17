@@ -3,9 +3,12 @@ export function loadConfig(env = process.env) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  const isProduction = env.NODE_ENV === 'production' || Boolean(env.VERCEL);
 
   return {
     port: Number(env.PORT || 4000),
+    isProduction,
+    allowDevNoAuth: !isProduction && env.ALLOW_DEV_NO_AUTH === 'true',
     frontendOrigins: origins,
     databaseUrl: env.DATABASE_URL || '',
     directUrl: env.DIRECT_URL || '',

@@ -3,10 +3,11 @@
 
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * MIN;
+const BANGKOK_OFFSET_MS = 7 * 60 * MIN;
 
 const minutesAgo = (m) => new Date(Date.now() - m * MIN).toISOString();
 const plusSec = (iso, sec) => new Date(new Date(iso).getTime() + sec * 1000).toISOString();
-const dayOffset = (days) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const dayOffset = (days) => new Date(Date.now() + BANGKOK_OFFSET_MS + days * DAY).toISOString().slice(0, 10);
 const addDaysIso = (iso, days) => new Date(new Date(iso).getTime() + days * DAY).toISOString();
 
 export const mockBorrowers = [

@@ -18,6 +18,20 @@ const COLUMNS = [
 export default function PipelinePage() {
   const { calls, retryWebhook } = useData();
   const [query, setQuery] = useState('');
+  const [notice, setNotice] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+
+  async function handleRetry(callId) {
+    setNotice('');
+    setErrMsg('');
+    try {
+      await retryWebhook(callId);
+      setNotice('ส่งผลเข้า Webhook บริษัทใหม่เรียบร้อยแล้ว');
+      window.setTimeout(() => setNotice(''), 4000);
+    } catch (err) {
+      setErrMsg(err.message || 'ส่ง Webhook ใหม่ไม่สำเร็จ');
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -48,6 +62,9 @@ export default function PipelinePage() {
           />
         </div>
       </header>
+
+      {notice && <div className="alert" role="status">{notice}</div>}
+      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
 
       <section className="kanban" aria-label="บอร์ดสถานะการโทร">
         {COLUMNS.map((col) => {
@@ -97,7 +114,7 @@ export default function PipelinePage() {
                         <button
                           type="button"
                           className="btn btn-dark btn-sm"
-                          onClick={() => retryWebhook(call.id)}
+                          onClick={() => handleRetry(call.id)}
                         >
                           <RefreshIcon /> ส่ง Webhook ใหม่
                         </button>

@@ -26,8 +26,8 @@ create table if not exists calls (
   loan_type text,
   amount_due numeric(12, 2),
   due_date date,
-  attempt integer not null default 1 check (attempt in (1, 2)),
-  max_attempts integer not null default 2,
+  attempt integer not null default 1 check (attempt >= 1 and attempt <= 5),
+  max_attempts integer not null default 2 check (max_attempts >= 1 and max_attempts <= 5),
   call_status text not null default 'queued'
     check (call_status in ('queued', 'dialing', 'answered', 'no_answer', 'retry_scheduled', 'wrong_person')),
   identity_verified boolean not null default false,
@@ -64,4 +64,12 @@ alter table settings enable row level security;
 create policy "staff read borrowers" on borrowers for select to authenticated using (true);
 create policy "staff write borrowers" on borrowers for all to authenticated using (true) with check (true);
 create policy "staff read calls" on calls for select to authenticated using (true);
+create policy "staff write calls" on calls for all to authenticated using (true) with check (true);
 create policy "staff read settings" on settings for select to authenticated using (true);
+create policy "staff write settings" on settings for all to authenticated using (true) with check (true);
+
+-- Migration upgrades for existing databases
+alter table calls drop constraint if exists calls_attempt_check;
+alter table calls add constraint calls_attempt_check check (attempt >= 1 and attempt <= 5);
+alter table calls drop constraint if exists calls_max_attempts_check;
+alter table calls add constraint calls_max_attempts_check check (max_attempts >= 1 and max_attempts <= 5);
