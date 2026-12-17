@@ -379,7 +379,7 @@ a { color: inherit; }
   box-shadow: 0 2px 6px rgba(14, 27, 20, 0.04), 0 12px 28px rgba(14, 27, 20, 0.07);
   transform: translateY(-2px);
 }
-.spotlight-card > * { position: relative; z-index: 1; }
+.spotlight-card > :not(.veins):not(.border-beam) { position: relative; z-index: 1; }
 
 /* Shimmer Button (21st.dev) */
 .shimmer-btn {
