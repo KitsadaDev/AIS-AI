@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApp } from '../src/app.js';
+import handler, { createApp } from '../src/app.js';
 import { createMemoryRepo, isUuid } from '../src/lib/repo.js';
 import { createWebhookClient } from '../src/lib/webhook.js';
 import {
@@ -465,6 +465,27 @@ test('Botnoi: แปลง transcript, ตรวจลายเซ็น Webhook
     });
     const dupJson = await dupWh.json();
     assert.equal(dupJson.duplicate, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Vercel rewrite ?__vercel_path= คืนค่า req.url และ query params ให้ Express ถูกต้อง', async () => {
+  const server = http.createServer((req, res) => handler(req, res));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const healthRes = await fetch(`${base}/src/app.js?__vercel_path=health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+
+    const rootRes = await fetch(`${base}/src/app.js?__vercel_path=`);
+    assert.equal(rootRes.status, 200);
+    const rootJson = await rootRes.json();
+    assert.equal(rootJson.health, '/health');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

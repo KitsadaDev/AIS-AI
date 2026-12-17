@@ -1,6 +1,6 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/(.*)", "destination": "/src/app.js" }
+    { "source": "/(.*)", "destination": "/src/app.js?__vercel_path=$1" }
   ]
 }

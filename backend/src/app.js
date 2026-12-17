@@ -113,6 +113,14 @@ export function createApp({ config = loadConfig(), repo, webhook, botnoi } = {})
     next();
   };
 
+  app.get('/', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'innohome-ais-voicebot-backend',
+      health: '/health',
+    });
+  });
+
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
@@ -460,6 +468,17 @@ export function createApp({ config = loadConfig(), repo, webhook, botnoi } = {})
 
 let defaultApp;
 export default function handler(req, res) {
+  if (req?.url) {
+    const parsed = new URL(req.url, 'http://localhost');
+    if (parsed.searchParams.has('__vercel_path')) {
+      const targetPath = parsed.searchParams.get('__vercel_path') || '';
+      parsed.searchParams.delete('__vercel_path');
+      const qs = parsed.searchParams.toString();
+      req.url = `/${targetPath.replace(/^\/+/, '')}${qs ? `?${qs}` : ''}`;
+    } else if (parsed.pathname === '/src/app.js' && req.headers?.['x-vercel-original-url']) {
+      req.url = String(req.headers['x-vercel-original-url']);
+    }
+  }
   defaultApp ??= createApp();
   return defaultApp(req, res);
 }
