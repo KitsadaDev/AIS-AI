@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/store.jsx';
 import { BrandMark, SoundWaves } from '@/components/Brand.jsx';
@@ -42,6 +42,14 @@ export default function DashboardPage() {
   const [selectedId, setSelectedId] = useState(calls[0]?.id || null);
   const [playingId, setPlayingId] = useState(null);
   const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const filteredCalls = useMemo(() => {
     return calls.filter((c) => {
@@ -336,8 +344,18 @@ export default function DashboardPage() {
                       >
                         <PlayIcon /> {playingId === activeCall.id ? 'หยุดฟัง' : 'ฟังเสียงจำลอง'}
                       </button>
-                      <VoiceWaveform active={playingId === activeCall.id} tone="light" bars={14} />
-                      <span className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginLeft: 'auto' }}>
+                      <VoiceWaveform active={playingId === activeCall.id} tone="light" bars={12} />
+                      <span
+                        className="small muted"
+                        style={{
+                          minWidth: 0,
+                          flex: '1 1 120px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          textAlign: 'right',
+                        }}
+                      >
                         {activeCall.recording_url.split('/').pop()}
                       </span>
                     </div>

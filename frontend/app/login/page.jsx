@@ -77,7 +77,7 @@ export default function LoginPage() {
         <form className="login-form" onSubmit={handleSubmit} noValidate>
           <Link href="/" className="small muted" style={{ textDecoration: 'none' }}>← กลับหน้าแรก</Link>
           <div>
-            <h1 style={{ fontFamily: 'var(--display)', fontSize: 28, marginBottom: 4 }}>เข้าสู่ระบบคอนโซล</h1>
+            <h1 style={{ fontFamily: 'var(--display)', fontSize: 28, fontWeight: 600, marginBottom: 4 }}>เข้าสู่ระบบคอนโซล</h1>
             <p className="small muted">จัดการรายชื่อผู้กู้ สถานะการโทรออก และ Webhook ของ InnoHome</p>
           </div>
 

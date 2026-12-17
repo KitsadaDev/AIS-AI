@@ -15,6 +15,14 @@ export default function CampaignsPage() {
     setForm(campaign);
   }, [campaign]);
 
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
   async function handleSave(e) {
     e.preventDefault();
     await saveCampaign(form);
@@ -192,9 +200,9 @@ export default function CampaignsPage() {
             </span>
           </label>
 
-          <label className="input-group">
-            <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>1. ประโยคทักทาย & ยืนยันชื่อผู้รับสาย</span>
+          <div className="input-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="script-greeting">1. ประโยคทักทาย & ยืนยันชื่อผู้รับสาย</label>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -202,17 +210,18 @@ export default function CampaignsPage() {
               >
                 <PlayIcon /> {speakingKey === 'greeting' ? 'หยุด' : 'ฟังเสียง'}
               </button>
-            </span>
+            </div>
             <textarea
+              id="script-greeting"
               rows={2}
               value={form.scripts.greeting}
               onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, greeting: e.target.value } })}
             />
-          </label>
+          </div>
 
-          <label className="input-group">
-            <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>2. กรณีไม่ใช่เจ้าตัว (วางสายทันที)</span>
+          <div className="input-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="script-wrong">2. กรณีไม่ใช่เจ้าตัว (วางสายทันที)</label>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -220,17 +229,18 @@ export default function CampaignsPage() {
               >
                 <PlayIcon /> {speakingKey === 'wrong' ? 'หยุด' : 'ฟังเสียง'}
               </button>
-            </span>
+            </div>
             <textarea
+              id="script-wrong"
               rows={2}
               value={form.scripts.wrongPersonHangup}
               onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, wrongPersonHangup: e.target.value } })}
             />
-          </label>
+          </div>
 
-          <label className="input-group">
-            <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>3. เนื้อหาแจ้งเตือนเมื่อยืนยันตัวตนผ่าน</span>
+          <div className="input-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="script-body">3. เนื้อหาแจ้งเตือนเมื่อยืนยันตัวตนผ่าน</label>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -238,13 +248,14 @@ export default function CampaignsPage() {
               >
                 <PlayIcon /> {speakingKey === 'body' ? 'หยุด' : 'ฟังเสียง'}
               </button>
-            </span>
+            </div>
             <textarea
+              id="script-body"
               rows={3}
               value={form.scripts.reminderBody}
               onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, reminderBody: e.target.value } })}
             />
-          </label>
+          </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
             <button type="submit" className="btn btn-brand">

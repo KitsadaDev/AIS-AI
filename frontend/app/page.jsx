@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth.jsx';
 import { Brand, SoundWaves } from '@/components/Brand.jsx';
@@ -142,6 +142,22 @@ export default function LandingPage() {
   const estPackage = estMinutes <= 150 ? 'Starter (2,900 บาท/เดือน)' : estMinutes <= 500 ? 'Growth (7,500 บาท/เดือน)' : 'Enterprise (ติดต่อฝ่ายขาย)';
   const ctaHref = user ? '/dashboard' : '/login';
 
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  function selectDemo(idx) {
+    if (speaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
+    setActiveDemo(idx);
+  }
+
   function handleSpeak() {
     if (speaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -212,7 +228,7 @@ export default function LandingPage() {
                     key={d.label}
                     type="button"
                     className={'pill' + (activeDemo === i ? ' active' : '')}
-                    onClick={() => setActiveDemo(i)}
+                    onClick={() => selectDemo(i)}
                   >
                     {d.label}
                   </button>

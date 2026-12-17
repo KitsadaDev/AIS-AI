@@ -90,8 +90,8 @@ export default function PipelinePage() {
 
                     {call.stage === 'failed' && (
                       <div style={{ background: 'var(--danger-bg)', color: '#7A1A12', padding: 10, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <AlertIcon width={16} height={16} />
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                          <AlertIcon width={16} height={16} style={{ flexShrink: 0, marginTop: 2 }} />
                           <span>{call.webhook_error || 'ส่งผลเข้า Webhook ไม่สำเร็จ'}</span>
                         </div>
                         <button

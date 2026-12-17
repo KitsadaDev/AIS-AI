@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useData } from '@/lib/store.jsx';
 import { PhoneIcon, SearchIcon, UploadIcon } from '@/components/Icons.jsx';
@@ -32,6 +32,15 @@ export default function BorrowersPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [message, setMessage] = useState('');
   const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    if (!modalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen]);
 
   const eligible3Days = useMemo(
     () =>
@@ -164,7 +173,10 @@ export default function BorrowersPage() {
           type="file"
           accept=".csv,text/csv"
           style={{ display: 'none' }}
-          onChange={(e) => handleCsvFile(e.target.files?.[0])}
+          onChange={(e) => {
+            handleCsvFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
         />
         <button type="button" className="btn btn-outline btn-sm" onClick={() => fileRef.current?.click()}>
           เลือกไฟล์ CSV
@@ -212,70 +224,86 @@ export default function BorrowersPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((b) => {
-                const diff = daysUntilDue(b.due_date);
-                return (
-                  <tr key={b.id}>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <strong>{b.name}</strong>
-                        <span className="small muted num">
-                          {b.contract_no} {b.property_ref ? `· ${b.property_ref}` : ''}
-                        </span>
-                        {b.is_pilot && <span className="tag tag-pilot" style={{ alignSelf: 'flex-start' }}>กลุ่มทดลอง Pilot</span>}
-                      </div>
-                    </td>
-                    <td className="num">{formatPhone(b.phone)}</td>
-                    <td><LoanTypeTag type={b.loan_type} /></td>
-                    <td className="num strong">{formatMoney(b.amount_due)}</td>
-                    <td>
-                      <div className="num">{formatDate(b.due_date)}</div>
-                      {diff !== null && (
-                        <span className="small muted">
-                          {diff === 0 ? 'ครบกำหนดวันนี้' : diff > 0 ? `อีก ${diff} วัน` : `เกินกำหนด ${Math.abs(diff)} วัน`}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`tag ${b.payment_status === 'paid' ? 'tag-paid' : 'tag-unpaid'}`}
-                        style={{ border: 'none', cursor: 'pointer' }}
-                        onClick={() => togglePaid(b)}
-                        title="คลิกเพื่อสลับสถานะชำระแล้ว/ยังไม่ชำระ"
-                      >
-                        {b.payment_status === 'paid' ? 'ชำระแล้ว (ข้ามการโทร)' : 'ยังไม่ชำระ'}
-                      </button>
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    ไม่พบรายชื่อผู้กู้ที่ตรงกับคำค้นหาหรือเงื่อนไขที่เลือก
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((b) => {
+                  const diff = daysUntilDue(b.due_date);
+                  return (
+                    <tr key={b.id}>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          <strong>{b.name}</strong>
+                          <span className="small muted num">
+                            {b.contract_no} {b.property_ref ? `· ${b.property_ref}` : ''}
+                          </span>
+                          {b.is_pilot && <span className="tag tag-pilot" style={{ alignSelf: 'flex-start' }}>กลุ่มทดลอง Pilot</span>}
+                        </div>
+                      </td>
+                      <td className="num">{formatPhone(b.phone)}</td>
+                      <td><LoanTypeTag type={b.loan_type} /></td>
+                      <td className="num strong">{formatMoney(b.amount_due)}</td>
+                      <td>
+                        <div className="num">{formatDate(b.due_date)}</div>
+                        {diff !== null && (
+                          <span className="small muted">
+                            {diff === 0 ? 'ครบกำหนดวันนี้' : diff > 0 ? `อีก ${diff} วัน` : `เกินกำหนด ${Math.abs(diff)} วัน`}
+                          </span>
+                        )}
+                      </td>
+                      <td>
                         <button
                           type="button"
-                          className="btn btn-dark btn-sm"
-                          disabled={b.payment_status === 'paid'}
-                          onClick={() => handleCallNow(b)}
+                          className={`tag ${b.payment_status === 'paid' ? 'tag-paid' : 'tag-unpaid'}`}
+                          style={{ border: 'none', cursor: 'pointer' }}
+                          onClick={() => togglePaid(b)}
+                          title="คลิกเพื่อสลับสถานะชำระแล้ว/ยังไม่ชำระ"
                         >
-                          <PhoneIcon width={14} height={14} /> โทรเตือน
+                          {b.payment_status === 'paid' ? 'ชำระแล้ว (ข้ามการโทร)' : 'ยังไม่ชำระ'}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          onClick={() => deleteBorrower(b.id)}
-                        >
-                          ลบ
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      </td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-dark btn-sm"
+                            disabled={b.payment_status === 'paid'}
+                            onClick={() => handleCallNow(b)}
+                          >
+                            <PhoneIcon width={14} height={14} /> โทรเตือน
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => deleteBorrower(b.id)}
+                          >
+                            ลบ
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </section>
 
       {modalOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-borrower-title">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-borrower-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
           <form className="card modal" onSubmit={handleSaveForm}>
             <h2 id="add-borrower-title">เพิ่มรายชื่อผู้กู้ & สัญญา</h2>
             <div className="row-2">
