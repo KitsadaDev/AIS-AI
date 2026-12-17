@@ -5,6 +5,12 @@ import { createApp } from '../src/app.js';
 import { createMemoryRepo, isUuid } from '../src/lib/repo.js';
 import { createWebhookClient } from '../src/lib/webhook.js';
 import {
+  createBotnoiClient,
+  parseBotnoiTranscript,
+  signBotnoiWebhookV2,
+  verifyBotnoiWebhookV2,
+} from '../src/lib/botnoi.js';
+import {
   bangkokDateString,
   daysUntil,
   listEligibleBorrowers,
@@ -272,6 +278,193 @@ test('API Validation และล็อกสิทธิ์เมื่อใ�
       }),
     });
     assert.equal(negAmount.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Botnoi: แปลง transcript, ตรวจลายเซ็น Webhook V2, โทรออกและซิงก์ log/audio ครบวงจร', async () => {
+  const parsed = parseBotnoiTranscript(
+    '2026-12-17 15:00:01 Bot: สวัสดีค่ะ ขอเรียนสายคุณกิตติพงษ์ค่ะ\n2026-12-17 15:00:04 User: ครับ กิตติพงษ์พูดครับ\n',
+  );
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0], { role: 'bot', text: 'สวัสดีค่ะ ขอเรียนสายคุณกิตติพงษ์ค่ะ' });
+  assert.deepEqual(parsed[1], { role: 'customer', text: 'ครับ กิตติพงษ์พูดครับ' });
+
+  const ts = String(Math.floor(Date.now() / 1000));
+  const raw = JSON.stringify({ id: 'evt_123', type: 'conversation.closed', data: { conversation_id: 'oc_abc' } });
+  const sig = signBotnoiWebhookV2(ts, 'deliv_01', raw, 'whsec_test');
+  assert.equal(
+    verifyBotnoiWebhookV2({ timestamp: ts, deliveryId: 'deliv_01', signature: sig, rawBody: raw, secret: 'whsec_test' }),
+    true,
+  );
+  assert.equal(
+    verifyBotnoiWebhookV2({ timestamp: ts, deliveryId: 'deliv_01', signature: 'sha256=bad', rawBody: raw, secret: 'whsec_test' }),
+    false,
+  );
+
+  // Mock Botnoi upstream server responses matching OpenAPI paths (including required trailing slashes)
+  const calledUrls = [];
+  const fakeFetch = async (url, init) => {
+    calledUrls.push(`${init?.method || 'GET'} ${url}`);
+    const u = new URL(url);
+    if (u.pathname === '/me') {
+      return new Response(JSON.stringify({ _id: 'tenant_01', username: 'innohome_dev', verified: true }), { status: 200 });
+    }
+    if (u.pathname === '/agent/create_update_agent' && init.method === 'PUT') {
+      return new Response(JSON.stringify({ status_code: 200, bot_info: { agent_id: 'agt_inno_01' } }), { status: 200 });
+    }
+    if (u.pathname === '/v1/provisioning/tenants/tenant_01/calls' && init.method === 'POST') {
+      return new Response(JSON.stringify({ call_id: 'oc_0123456789abcdef0123456789abcdef', status: 'queued' }), { status: 202 });
+    }
+    if (u.pathname === '/v1/provisioning/tenants/tenant_01/calls/oc_0123456789abcdef0123456789abcdef') {
+      return new Response(
+        JSON.stringify({
+          call_id: 'oc_0123456789abcdef0123456789abcdef',
+          status: 'completed',
+          path: 'pstn',
+          destination: '+66812345678',
+          ended_by: 'remote_party',
+          completed_at: '2026-12-17T08:30:00Z',
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.pathname === '/logs/list_file/') {
+      return new Response(JSON.stringify(['agt_inno_01/2026-12-17_15-30-00_0812345678.txt']), { status: 200 });
+    }
+    if (u.pathname === '/logs/read_log/') {
+      return new Response(
+        JSON.stringify({
+          key: 'agt_inno_01/2026-12-17_15-30-00_0812345678.txt',
+          text: '2026-12-17 15:30:01 Bot: สวัสดีค่ะ\n2026-12-17 15:30:03 User: รับทราบครับ\n',
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 });
+  };
+
+  const repo = createMemoryRepo();
+  const borrower = await repo.upsertBorrower({
+    contract_no: 'IH-BN-01',
+    name: 'คุณกิตติพงษ์',
+    phone: '+66812345678',
+    loan_type: 'ขายฝาก',
+    amount_due: 28500,
+    due_date: isoDayOffset(3),
+    payment_status: 'unpaid',
+  });
+  const botnoi = createBotnoiClient({ apiKey: 'bn_test_key', fetchImpl: fakeFetch });
+  const webhookDelivered = [];
+  const app = createApp({
+    config: {
+      port: 0,
+      frontendOrigins: ['http://localhost:3000'],
+      botnoiWebhookSecret: 'whsec_test',
+      companyWebhookUrl: 'https://innohome.test/webhook',
+      publicBackendUrl: 'https://api.innohome.test',
+      dataResidencyRegion: 'Thailand (Bangkok)',
+    },
+    repo,
+    botnoi,
+    webhook: {
+      send: async (_url, _sec, payload) => {
+        webhookDelivered.push(payload);
+        return { ok: true, status: 200 };
+      },
+    },
+  });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Sync Agent -> saves agent_id agt_inno_01
+    const syncAg = await fetch(`${base}/api/botnoi/agents/sync`, { method: 'POST' });
+    assert.equal(syncAg.status, 200);
+    const syncAgBody = await syncAg.json();
+    assert.equal(syncAgBody.settings.agentId, 'agt_inno_01');
+
+    // 2. Place outbound call via Botnoi
+    const placeRes = await fetch(`${base}/api/botnoi/calls`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ borrower_id: borrower.id }),
+    });
+    assert.equal(placeRes.status, 201);
+    const placed = await placeRes.json();
+    assert.equal(placed.call.external_call_id, 'oc_0123456789abcdef0123456789abcdef');
+
+    // 3. Sync call status -> pulls transcript + sets WAV audio proxy + forwards to company webhook
+    const syncCallRes = await fetch(`${base}/api/botnoi/calls/${placed.call.id}/sync`, { method: 'POST' });
+    assert.equal(syncCallRes.status, 200);
+    const synced = await syncCallRes.json();
+    assert.equal(synced.call.stage, 'sent');
+    assert.equal(synced.call.transcript.length, 2);
+    assert.match(synced.call.recording_url, /\/api\/botnoi\/audio\?file_path=/);
+    assert.equal(webhookDelivered.length, 1);
+
+    // Verify trailing slashes on /logs/list_file/ and /logs/read_log/
+    assert.ok(calledUrls.some((u) => u.includes('/logs/list_file/?')));
+    assert.ok(calledUrls.some((u) => u.includes('/logs/read_log/?')));
+
+    // 4. Botnoi Webhook V2 verification + dedupe
+    const whPayload = JSON.stringify({
+      id: 'evt_dedupe_01',
+      type: 'conversation.agent_message',
+      data: {
+        conversation_id: 'oc_0123456789abcdef0123456789abcdef',
+        message: { role: 'assistant', text: 'ขอบคุณค่ะ' },
+      },
+    });
+    const whTs = String(Math.floor(Date.now() / 1000));
+    const whSig = signBotnoiWebhookV2(whTs, 'deliv_99', whPayload, 'whsec_test');
+
+    const badSigRes = await fetch(`${base}/api/botnoi/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Id': 'deliv_99',
+        'X-Webhook-Timestamp': whTs,
+        'X-Webhook-Event': 'conversation.agent_message',
+        'X-Webhook-Signature-V2': 'sha256=invalid',
+      },
+      body: whPayload,
+    });
+    assert.equal(badSigRes.status, 401);
+
+    const goodWh = await fetch(`${base}/api/botnoi/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Id': 'deliv_99',
+        'X-Webhook-Timestamp': whTs,
+        'X-Webhook-Event': 'conversation.agent_message',
+        'X-Webhook-Signature-V2': whSig,
+      },
+      body: whPayload,
+    });
+    assert.equal(goodWh.status, 200);
+    const goodWhJson = await goodWh.json();
+    assert.equal(goodWhJson.matched, true);
+
+    // Retry same event id -> deduped
+    const dupWh = await fetch(`${base}/api/botnoi/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Id': 'deliv_99',
+        'X-Webhook-Timestamp': whTs,
+        'X-Webhook-Event': 'conversation.agent_message',
+        'X-Webhook-Signature-V2': whSig,
+      },
+      body: whPayload,
+    });
+    const dupJson = await dupWh.json();
+    assert.equal(dupJson.duplicate, true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

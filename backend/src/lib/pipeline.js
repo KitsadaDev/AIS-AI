@@ -1,6 +1,16 @@
-import { DEFAULT_CAMPAIGN_SETTINGS, DEFAULT_PDPA_SETTINGS, DEFAULT_WEBHOOK_SETTINGS } from './repo.js';
+import {
+  DEFAULT_BOTNOI_SETTINGS,
+  DEFAULT_CAMPAIGN_SETTINGS,
+  DEFAULT_PDPA_SETTINGS,
+  DEFAULT_WEBHOOK_SETTINGS,
+} from './repo.js';
 import { normalizePhone } from './phone.js';
 import { buildWebhookPayload } from './webhook.js';
+import {
+  buildInnoHomeAgentPayload,
+  formatBangkokSlashDate,
+  parseBotnoiTranscript,
+} from './botnoi.js';
 
 export function httpError(status, message) {
   const err = new Error(message);
@@ -53,6 +63,17 @@ export async function getWebhookSettings(repo, config) {
     ...(saved || {}),
     url: saved?.url || config?.companyWebhookUrl || '',
     secret: saved?.secret || config?.companyWebhookSecret || '',
+  };
+}
+
+export async function getBotnoiSettings(repo, config) {
+  const saved = await repo.getSetting('botnoi_settings');
+  return {
+    ...DEFAULT_BOTNOI_SETTINGS,
+    ...(saved || {}),
+    agentId: saved?.agentId || config?.botnoiAgentId || '',
+    tenantId: saved?.tenantId || config?.botnoiTenantId || '',
+    outboundPath: saved?.outboundPath || config?.botnoiOutboundPath || 'pstn',
   };
 }
 
@@ -242,4 +263,187 @@ export async function purgeExpiredPdpaData(repo, { now = new Date() } = {}) {
   }
 
   return { purgedCount, checkedAt: now.toISOString() };
+}
+
+// ---------- Botnoi Agent API Integration ----------
+
+export async function syncBotnoiInnoHomeAgent(repo, botnoiClient, config, overrides = {}) {
+  const [campaign, botnoiPrefs] = await Promise.all([
+    getCampaignSettings(repo),
+    getBotnoiSettings(repo, config),
+  ]);
+
+  const webhookUrl =
+    overrides.webhookUrl ||
+    (config?.publicBackendUrl ? `${config.publicBackendUrl}/api/botnoi/webhook` : '');
+  const webhookApiKey = config?.botnoiWebhookSecret || config?.voicebotApiKey || '';
+
+  const payload = buildInnoHomeAgentPayload({
+    agentId: overrides.agentId ?? botnoiPrefs.agentId,
+    botName: overrides.botName || botnoiPrefs.botName || 'InnoHome Payment Reminder Bot',
+    campaign,
+    webhookUrl,
+    webhookApiKey,
+    transferPhone: overrides.transferPhone || '+66909463991',
+  });
+
+  const saved = await botnoiClient.upsertAgent(payload);
+  const newAgentId = saved?.bot_info?.agent_id || saved?.agent_id || overrides.agentId || botnoiPrefs.agentId;
+
+  const nextSettings = {
+    ...botnoiPrefs,
+    ...(newAgentId ? { agentId: newAgentId } : {}),
+    botName: payload.bot_name,
+  };
+  await repo.setSetting('botnoi_settings', nextSettings);
+
+  return { agent: saved, settings: nextSettings };
+}
+
+export async function placeBotnoiOutboundCall(
+  repo,
+  botnoiClient,
+  config,
+  { borrowerId, attempt, agentId, path } = {},
+) {
+  const existingCalls = await repo.listCalls();
+  const borrowerAttempts = existingCalls.filter((c) => c.borrower_id === borrowerId).length;
+  const resolvedAttempt = Number(attempt || borrowerAttempts + 1);
+
+  const localCall = await triggerOutboundCall(repo, {
+    borrowerId,
+    attempt: resolvedAttempt,
+  });
+
+  const botnoiPrefs = await getBotnoiSettings(repo, config);
+  try {
+    const queued = await botnoiClient.placeOutboundCall({
+      destination: localCall.target_phone,
+      agentId: agentId || botnoiPrefs.agentId,
+      path: path || botnoiPrefs.outboundPath,
+      tenantId: botnoiPrefs.tenantId,
+      metadata: {
+        local_call_id: localCall.id,
+        borrower_id: localCall.borrower_id,
+        contract_no: localCall.contract_no,
+        borrower_name: localCall.borrower_name,
+        loan_type: localCall.loan_type,
+        amount_due: localCall.amount_due,
+        due_date: localCall.due_date,
+        attempt: localCall.attempt,
+      },
+    });
+
+    const updated = await repo.updateCall(localCall.id, {
+      external_call_id: queued.call_id,
+      call_status: 'queued',
+      stage: 'queued',
+    });
+    return { call: updated, botnoi: queued };
+  } catch (err) {
+    await repo.updateCall(localCall.id, {
+      stage: 'failed',
+      webhook_error: `โทรออกผ่าน Botnoi ไม่สำเร็จ: ${err.message}`,
+      ended_at: new Date().toISOString(),
+    });
+    throw err;
+  }
+}
+
+export async function syncBotnoiCallStatus(repo, botnoiClient, webhookClient, config, callId) {
+  const call = await repo.getCall(callId);
+  if (!call) throw httpError(404, 'ไม่พบประวัติสายโทรออก');
+  if (!call.external_call_id) {
+    throw httpError(400, 'สายนี้ไม่ได้โทรออกผ่าน Botnoi (ไม่มี external_call_id)');
+  }
+
+  const botnoiPrefs = await getBotnoiSettings(repo, config);
+  const remote = await botnoiClient.getOutboundCallStatus(call.external_call_id, botnoiPrefs.tenantId);
+
+  if (remote.status === 'queued') {
+    const updated = await repo.updateCall(call.id, { call_status: 'queued', stage: 'queued' });
+    return { call: updated, botnoi: remote };
+  }
+
+  if (remote.status === 'dialing' || remote.status === 'ringing') {
+    const updated = await repo.updateCall(call.id, { call_status: 'dialing', stage: 'dialing' });
+    return { call: updated, botnoi: remote };
+  }
+
+  if (remote.status === 'answered') {
+    const updated = await repo.updateCall(call.id, {
+      call_status: 'answered',
+      stage: 'dialing',
+    });
+    return { call: updated, botnoi: remote };
+  }
+
+  if (remote.status === 'failed') {
+    const reasonMap = {
+      no_answer: 'ไม่มีผู้รับสาย',
+      busy: 'สายไม่ว่าง',
+      unreachable: 'ติดต่อปลายทางไม่ได้',
+      rejected: 'ปลายทางปฏิเสธสาย',
+      setup_failed: 'เชื่อมต่อระบบเสียงบอทไม่สำเร็จ',
+    };
+    const reasonText = reasonMap[remote.reason] || remote.reason || 'โทรไม่สำเร็จ';
+    const updated = await saveCallResult(repo, webhookClient, config, call.id, {
+      call_status: 'no_answer',
+      summary: `Botnoi รายงานผลการโทรครั้งที่ ${call.attempt}/${call.max_attempts}: ${reasonText}`,
+      ended_at: remote.completed_at || new Date().toISOString(),
+    });
+    return { call: updated, botnoi: remote };
+  }
+
+  // remote.status === 'completed' -> ดึง log transcript + audio key จาก Botnoi
+  let transcript = call.transcript || [];
+  let logPath = call.external_log_path || null;
+  const agentId = botnoiPrefs.agentId || botnoiClient.defaultAgentId;
+
+  if (agentId && !logPath) {
+    try {
+      const startDay = formatBangkokSlashDate(new Date(call.started_at || Date.now()));
+      const endDay = formatBangkokSlashDate(new Date());
+      const files = await botnoiClient.listLogFiles({ agentId, startDate: startDay, endDate: endDay });
+      const phoneLocal = String(call.target_phone || '').replace(/^\+66/, '0');
+      const matched =
+        (Array.isArray(files) &&
+          (files.find((f) => f.includes(call.external_call_id)) ||
+            files.find((f) => phoneLocal && f.includes(phoneLocal)) ||
+            files[0])) ||
+        null;
+
+      if (matched) {
+        logPath = matched;
+        const logRes = await botnoiClient.readLogFile(matched);
+        if (logRes?.text) {
+          transcript = parseBotnoiTranscript(logRes.text);
+        }
+      }
+    } catch {
+      // Log file may still be finalizing on Botnoi; proceed with status sync
+    }
+  }
+
+  const recordingProxyUrl = logPath
+    ? `${config?.publicBackendUrl || ''}/api/botnoi/audio?file_path=${encodeURIComponent(logPath)}`
+    : call.recording_url;
+
+  await repo.updateCall(call.id, {
+    identity_verified: true,
+    external_log_path: logPath,
+  });
+
+  const updated = await saveCallResult(repo, webhookClient, config, call.id, {
+    call_status: 'answered',
+    payment_intent: call.payment_intent || 'สนทนาเสร็จสิ้นผ่าน Botnoi Voicebot',
+    summary:
+      call.summary ||
+      `โทรออกผ่าน Botnoi สำเร็จ (วางสายโดย: ${remote.ended_by || 'unknown'}) · ถอดข้อความ ${transcript.length} ประโยค`,
+    transcript,
+    recording_url: recordingProxyUrl,
+    ended_at: remote.completed_at || new Date().toISOString(),
+  });
+
+  return { call: updated, botnoi: remote };
 }

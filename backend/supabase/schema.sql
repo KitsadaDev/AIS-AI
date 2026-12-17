@@ -39,6 +39,8 @@ create table if not exists calls (
   summary text,                              -- สรุปผลการสนทนาภาษาไทย
   transcript jsonb not null default '[]'::jsonb,
   recording_url text,
+  external_call_id text,                     -- รหัสสายจาก Botnoi (เช่น oc_...)
+  external_log_path text,                    -- คีย์ไฟล์ log บน Botnoi สำหรับดึง transcript/WAV
   webhook_error text,
   webhook_delivered_at timestamptz,
   pdpa_expires_at timestamptz,               -- วันที่ระบบจะลบไฟล์เสียงและข้อความอัตโนมัติ
@@ -69,6 +71,9 @@ create policy "staff read settings" on settings for select to authenticated usin
 create policy "staff write settings" on settings for all to authenticated using (true) with check (true);
 
 -- Migration upgrades for existing databases
+alter table calls add column if not exists external_call_id text;
+alter table calls add column if not exists external_log_path text;
+create index if not exists calls_external_call_id_idx on calls (external_call_id);
 alter table calls drop constraint if exists calls_attempt_check;
 alter table calls add constraint calls_attempt_check check (attempt >= 1 and attempt <= 5);
 alter table calls drop constraint if exists calls_max_attempts_check;

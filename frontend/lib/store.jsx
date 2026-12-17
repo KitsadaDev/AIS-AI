@@ -13,6 +13,13 @@ import {
 const DataContext = createContext(null);
 const SETTINGS_KEY = 'innohome-ais-settings-v1';
 
+const DEFAULT_BOTNOI = {
+  agentId: '',
+  tenantId: '',
+  outboundPath: 'pstn',
+  botName: 'InnoHome Payment Reminder Bot',
+};
+
 function readLocalSettings() {
   if (typeof window === 'undefined') return {};
   try {
@@ -51,6 +58,8 @@ export function DataProvider({ children }) {
   const [campaign, setCampaign] = useState(DEFAULT_CAMPAIGN);
   const [webhook, setWebhook] = useState(DEFAULT_WEBHOOK);
   const [pdpa, setPdpa] = useState(DEFAULT_PDPA);
+  const [botnoi, setBotnoi] = useState(DEFAULT_BOTNOI);
+  const [botnoiStatus, setBotnoiStatus] = useState(null);
   const [loading, setLoading] = useState(!isDemoMode);
   const [error, setError] = useState('');
 
@@ -59,6 +68,7 @@ export function DataProvider({ children }) {
     if (saved.campaign) setCampaign((prev) => ({ ...prev, ...saved.campaign }));
     if (saved.webhook) setWebhook((prev) => ({ ...prev, ...saved.webhook }));
     if (saved.pdpa) setPdpa((prev) => ({ ...prev, ...saved.pdpa }));
+    if (saved.botnoi) setBotnoi((prev) => ({ ...prev, ...saved.botnoi }));
   }, []);
 
   const persistLocal = useCallback((patch) => {
@@ -90,6 +100,7 @@ export function DataProvider({ children }) {
         if (map.campaign_settings) setCampaign((prev) => ({ ...prev, ...map.campaign_settings }));
         if (map.webhook_settings) setWebhook((prev) => ({ ...prev, ...map.webhook_settings }));
         if (map.pdpa_settings) setPdpa((prev) => ({ ...prev, ...map.pdpa_settings }));
+        if (map.botnoi_settings) setBotnoi((prev) => ({ ...prev, ...map.botnoi_settings }));
       }
     } catch (err) {
       setError(err.message);
@@ -342,6 +353,73 @@ export function DataProvider({ children }) {
     return backendRequest('/api/settings/webhook/test', { method: 'POST' });
   }, []);
 
+  const fetchBotnoiStatus = useCallback(async () => {
+    if (!BACKEND_URL) {
+      const info = { configured: false, baseUrl: 'https://backend-voicebot-stg.botnoigroup.com', settings: botnoi, agents: [], trunk: null };
+      setBotnoiStatus(info);
+      return info;
+    }
+    const info = await backendRequest('/api/botnoi/status');
+    setBotnoiStatus(info);
+    if (info?.settings) {
+      setBotnoi((prev) => ({ ...prev, ...info.settings }));
+      persistLocal({ botnoi: info.settings });
+    }
+    return info;
+  }, [botnoi, persistLocal]);
+
+  const saveBotnoi = useCallback(
+    async (next) => {
+      const merged = { ...botnoi, ...next };
+      await persistRemoteSetting('/api/settings/botnoi', 'botnoi_settings', merged);
+      setBotnoi(merged);
+      persistLocal({ botnoi: merged });
+      return merged;
+    },
+    [botnoi, persistLocal, persistRemoteSetting],
+  );
+
+  const syncBotnoiAgent = useCallback(
+    async (overrides = {}) => {
+      if (isDemoMode) {
+        throw new Error('กรุณาเชื่อมต่อ Backend จริง (ใส่ BOTNOI_API_KEY ใน backend/.env) ก่อนซิงก์ Agent ไปยัง Botnoi');
+      }
+      const res = await backendRequest('/api/botnoi/agents/sync', { method: 'POST', body: overrides });
+      if (res?.settings) {
+        setBotnoi((prev) => ({ ...prev, ...res.settings }));
+        persistLocal({ botnoi: res.settings });
+      }
+      return res;
+    },
+    [persistLocal],
+  );
+
+  const placeBotnoiCall = useCallback(
+    async (borrower, options = {}) => {
+      const res = await backendRequest('/api/botnoi/calls', {
+        method: 'POST',
+        body: {
+          borrower_id: borrower.id,
+          agent_id: options.agentId || botnoi.agentId || undefined,
+          path: options.path || botnoi.outboundPath || 'pstn',
+        },
+      });
+      if (res?.call) {
+        setCalls((prev) => [res.call, ...prev.filter((c) => c.id !== res.call.id)]);
+      }
+      return res;
+    },
+    [botnoi.agentId, botnoi.outboundPath],
+  );
+
+  const syncBotnoiCall = useCallback(async (callId) => {
+    const res = await backendRequest(`/api/botnoi/calls/${callId}/sync`, { method: 'POST' });
+    if (res?.call) {
+      setCalls((prev) => prev.map((c) => (c.id === callId ? { ...c, ...res.call } : c)));
+    }
+    return res;
+  }, []);
+
   const purgeOldAudioDemo = useCallback(async () => {
     if (!isDemoMode) {
       const res = await backendRequest('/api/pdpa/purge', { method: 'POST' });
@@ -370,6 +448,8 @@ export function DataProvider({ children }) {
       campaign,
       webhook,
       pdpa,
+      botnoi,
+      botnoiStatus,
       loading,
       error,
       reload: load,
@@ -380,6 +460,11 @@ export function DataProvider({ children }) {
       saveCampaign,
       saveWebhook,
       savePdpa,
+      saveBotnoi,
+      fetchBotnoiStatus,
+      syncBotnoiAgent,
+      placeBotnoiCall,
+      syncBotnoiCall,
       testWebhook,
       purgeOldAudioDemo,
     }),
@@ -389,6 +474,8 @@ export function DataProvider({ children }) {
       campaign,
       webhook,
       pdpa,
+      botnoi,
+      botnoiStatus,
       loading,
       error,
       load,
@@ -399,6 +486,11 @@ export function DataProvider({ children }) {
       saveCampaign,
       saveWebhook,
       savePdpa,
+      saveBotnoi,
+      fetchBotnoiStatus,
+      syncBotnoiAgent,
+      placeBotnoiCall,
+      syncBotnoiCall,
       testWebhook,
       purgeOldAudioDemo,
     ],

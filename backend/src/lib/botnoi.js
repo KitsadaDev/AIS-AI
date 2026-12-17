@@ -1,0 +1,336 @@
+import crypto from 'node:crypto';
+import { normalizePhone } from './phone.js';
+
+export const DEFAULT_BOTNOI_BASE_URL = 'https://backend-voicebot-stg.botnoigroup.com';
+
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+export function formatBangkokSlashDate(date = new Date()) {
+  const iso = new Date(date.getTime() + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
+  return iso.replaceAll('-', '/');
+}
+
+/**
+ * แปลงไฟล์ log ของ Botnoi (`YYYY-MM-DD HH:MM:SS Bot: ...\nYYYY-MM-DD HH:MM:SS User: ...`)
+ * เป็นรูปแบบ transcript array ของระบบ InnoHome
+ */
+export function parseBotnoiTranscript(rawText) {
+  if (!rawText) return [];
+  const lines = String(rawText)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const items = [];
+  for (const line of lines) {
+    const match = line.match(/^(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+)?(Bot|Assistant|Agent|User|Customer)\s*:\s*(.+)$/i);
+    if (match) {
+      const speaker = match[1].toLowerCase();
+      const role = speaker === 'user' || speaker === 'customer' ? 'customer' : 'bot';
+      items.push({ role, text: match[2].trim() });
+    } else if (items.length > 0) {
+      items[items.length - 1].text += ` ${line}`;
+    } else {
+      items.push({ role: 'bot', text: line });
+    }
+  }
+  return items;
+}
+
+/**
+ * ตรวจสอบลายเซ็น Webhook V2 ของ Botnoi:
+ * Signed string = `${timestamp}.${deliveryId}.${rawBody}`
+ * Header X-Webhook-Signature-V2 = `sha256=<hex HMAC-SHA256>`
+ */
+export function signBotnoiWebhookV2(timestamp, deliveryId, rawBody, secret) {
+  if (!secret) return '';
+  const signedString = `${timestamp}.${deliveryId}.${rawBody}`;
+  return `sha256=${crypto.createHmac('sha256', secret).update(signedString).digest('hex')}`;
+}
+
+export function verifyBotnoiWebhookV2({ timestamp, deliveryId, signature, rawBody, secret, toleranceSec = 300 }) {
+  if (!secret || !timestamp || !deliveryId || !signature) return false;
+  const tsNum = Number(timestamp);
+  if (!Number.isFinite(tsNum)) return false;
+  if (toleranceSec > 0 && Math.abs(Math.floor(Date.now() / 1000) - tsNum) > toleranceSec) {
+    return false;
+  }
+  const expected = signBotnoiWebhookV2(String(timestamp), String(deliveryId), String(rawBody || ''), secret);
+  const a = Buffer.from(String(signature));
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * สร้าง payload สำหรับ `PUT /agent/create_update_agent` ของ Botnoi
+ * โดยผูกสคริปต์ยืนยันตัวตน PDPA และ Webhook กลับมายัง Backend ของ InnoHome
+ */
+export function buildInnoHomeAgentPayload({
+  agentId = '',
+  botName = 'InnoHome Payment Reminder Bot',
+  campaign = {},
+  webhookUrl = '',
+  webhookApiKey = '',
+  transferPhone = '+66909463991',
+} = {}) {
+  const scripts = campaign.scripts || {};
+  const systemInstruction = [
+    'คุณคือผู้ช่วยโทรศัพท์อัตโนมัติภาษาไทยของบริษัท อินโนเวสเตอร์ จำกัด (InnoHome) สำหรับแจ้งเตือนกำหนดชำระค่างวดสินเชื่อขายฝากและจำนองอสังหาริมทรัพย์',
+    'กฎ PDPA ที่ต้องปฏิบัติอย่างเคร่งครัด:',
+    '1. เริ่มต้นด้วยประโยคทักทายและถามยืนยันชื่อเจ้าของสัญญาก่อนเสมอ ห้ามเปิดเผยยอดชำระหรือรายละเอียดสินเชื่อก่อนได้รับการยืนยันตัวตน',
+    `   - ประโยคทักทาย: "${scripts.greeting || 'สวัสดีค่ะ โทรจากระบบแจ้งเตือนอัตโนมัติ บริษัท อินโนเวสเตอร์ จำกัด (InnoHome) ค่ะ ขอเรียนสายเจ้าของสัญญาถูกต้องไหมคะ'}"`,
+    '2. หากผู้รับสายไม่ใช่เจ้าของสัญญา ให้กล่าวขออภัยตามสคริปต์และเรียกเครื่องมือ end_call เพื่อวางสายทันทีโดยไม่แจ้งยอดชำระเด็ดขาด',
+    `   - ประโยควางสายเมื่อไม่ใช่เจ้าตัว: "${scripts.wrongPersonHangup || 'ต้องขออภัยที่รบกวนค่ะ เพื่อความปลอดภัยของข้อมูลส่วนบุคคล ขอวางสายก่อนนะคะ สวัสดีค่ะ'}"`,
+    '3. เมื่อยืนยันตัวตนผ่านแล้ว จึงแจ้งเตือนกำหนดชำระค่างวดและสอบถามความสะดวกในการชำระ',
+    `   - แนวทางแจ้งเตือน: "${scripts.reminderBody || 'ขอแจ้งเตือนกำหนดชำระค่างวดสินเชื่อและสอบถามความสะดวกในการชำระภายในกำหนดค่ะ'}"`,
+    `4. ปิดท้ายอย่างสุภาพ: "${scripts.closing || 'รับทราบค่ะ ขอบคุณที่ยืนยันข้อมูลกับ InnoHome นะคะ สวัสดีค่ะ'}"`,
+  ].join('\n');
+
+  const payload = {
+    ...(agentId ? { agent_id: agentId } : {}),
+    bot_name: botName,
+    agent_data: {
+      select_agent: 'gemini_live',
+      engine_type: 'voice2voice',
+      llm_provider: 'gemini',
+      model: 'gemini-3.1-flash-live-preview',
+      gemini_live_model: 'models/gemini-3.1-flash-live-preview',
+      gemini_voice_name: 'Leda',
+      gemini_language_code: 'th-TH',
+      greeting_text: scripts.greeting || '',
+      system_instruction: systemInstruction,
+      tools: [],
+      system_tools: {
+        handoff: { handoff_agents: [] },
+        endcall: {
+          enabled: true,
+          name: 'end_call',
+          description:
+            'End the voice call immediately when the callee is not the borrower (PDPA protection) or when the reminder conversation is complete.',
+        },
+      },
+    },
+    voice_data: {
+      asrProvider: 'elevenlabs',
+      languageCode: 'tha',
+      ttsProvider: 'botnoivoice',
+      languageCode_tts: 'th',
+      speakerCode: '60',
+      p_control: 1,
+      speed: 1,
+      formatCode: 'ULAW_8000',
+      interruptible: true,
+      asr_vad_rules: {
+        false_silence_sec: 0.1,
+        true_silence_sec: 0.25,
+        false_timeout_sec: 1,
+      },
+    },
+    transfer: {
+      phonenumber: normalizePhone(transferPhone) || '+66909463991',
+    },
+    ...(webhookUrl
+      ? {
+          webhook: {
+            enabled: true,
+            url: webhookUrl,
+            headers: {},
+            timeout_seconds: 8,
+            auth: webhookApiKey
+              ? {
+                  type: 'api_key',
+                  header_name: 'X-API-Key',
+                  api_key: webhookApiKey,
+                }
+              : { type: 'none' },
+          },
+        }
+      : {}),
+  };
+
+  return payload;
+}
+
+export function createBotnoiClient({
+  apiKey = '',
+  baseUrl = DEFAULT_BOTNOI_BASE_URL,
+  tenantId = '',
+  defaultAgentId = '',
+  outboundPath = 'pstn',
+  fetchImpl = fetch,
+  timeoutMs = 15_000,
+} = {}) {
+  const cleanBase = (baseUrl || DEFAULT_BOTNOI_BASE_URL).replace(/\/$/, '');
+  let cachedTenantId = tenantId || '';
+
+  async function request(path, { method = 'GET', query, body, rawResponse = false } = {}) {
+    if (!apiKey) {
+      const err = new Error('ยังไม่ได้ตั้งค่า BOTNOI_API_KEY ใน Backend');
+      err.status = 503;
+      throw err;
+    }
+
+    const qs = query
+      ? '?' +
+        new URLSearchParams(
+          Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+        ).toString()
+      : '';
+    const url = `${cleanBase}${path}${qs === '?' ? '' : qs}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: controller.signal,
+      });
+
+      if (rawResponse) {
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          const err = new Error(`Botnoi API error (HTTP ${res.status}): ${text || res.statusText}`);
+          err.status = res.status >= 500 ? 502 : res.status;
+          throw err;
+        }
+        return res;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = data?.message || data?.detail || res.statusText || `HTTP ${res.status}`;
+        const err = new Error(`Botnoi API error (${res.status}): ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`);
+        err.status = res.status >= 500 ? 502 : res.status;
+        err.code = data?.code;
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        const tErr = new Error(`Botnoi API ไม่ตอบสนองภายใน ${Math.round(timeoutMs / 1000)} วินาที`);
+        tErr.status = 504;
+        throw tErr;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    configured: Boolean(apiKey),
+    baseUrl: cleanBase,
+    defaultAgentId,
+    outboundPath: outboundPath === 'pbx' ? 'pbx' : 'pstn',
+
+    async getMe() {
+      const me = await request('/me');
+      if (me?._id) cachedTenantId = me._id;
+      return me;
+    },
+
+    async resolveTenantId(overrideTenantId = '') {
+      if (overrideTenantId) return overrideTenantId;
+      if (cachedTenantId) return cachedTenantId;
+      const me = await this.getMe();
+      if (!me?._id) {
+        const err = new Error('ไม่พบ tenant_id (_id) จาก Botnoi /me');
+        err.status = 502;
+        throw err;
+      }
+      return me._id;
+    },
+
+    async listAgents() {
+      return request('/agents');
+    },
+
+    async getAgent(agentId) {
+      return request(`/agents/${encodeURIComponent(agentId)}`);
+    },
+
+    async upsertAgent(payload) {
+      return request('/agent/create_update_agent', { method: 'PUT', body: payload });
+    },
+
+    async getTrunkStatus(overrideTenantId = '') {
+      const tid = await this.resolveTenantId(overrideTenantId);
+      return request(`/v1/provisioning/tenants/${encodeURIComponent(tid)}/trunk/status`);
+    },
+
+    async placeOutboundCall({ destination, agentId, path, metadata = {}, tenantId: overrideTenantId = '' }) {
+      const tid = await this.resolveTenantId(overrideTenantId);
+      const chosenAgent = agentId || defaultAgentId;
+      if (!chosenAgent) {
+        const err = new Error('กรุณาระบุ agent_id หรือตั้งค่า BOTNOI_AGENT_ID ก่อนโทรออกผ่าน Botnoi');
+        err.status = 400;
+        throw err;
+      }
+      const chosenPath = path === 'pbx' || path === 'pstn' ? path : this.outboundPath;
+      const formattedDest = chosenPath === 'pstn' ? normalizePhone(destination) || destination : destination;
+
+      return request(`/v1/provisioning/tenants/${encodeURIComponent(tid)}/calls`, {
+        method: 'POST',
+        body: {
+          destination: formattedDest,
+          agent_id: chosenAgent,
+          path: chosenPath,
+          metadata,
+        },
+      });
+    },
+
+    async getOutboundCallStatus(callId, overrideTenantId = '') {
+      const tid = await this.resolveTenantId(overrideTenantId);
+      return request(
+        `/v1/provisioning/tenants/${encodeURIComponent(tid)}/calls/${encodeURIComponent(callId)}`,
+      );
+    },
+
+    // Trailing slash is REQUIRED by Botnoi API (without it, server replies 307)
+    async listLogFiles({ agentId, startDate, endDate }) {
+      return request('/logs/list_file/', {
+        query: {
+          agent_id: agentId || defaultAgentId,
+          start_date: startDate || formatBangkokSlashDate(),
+          end_date: endDate || formatBangkokSlashDate(),
+        },
+      });
+    },
+
+    // Trailing slash is REQUIRED by Botnoi API
+    async readLogFile(filePath) {
+      return request('/logs/read_log/', {
+        query: { file_path: filePath },
+      });
+    },
+
+    // Returns raw Response streaming audio/wav binary
+    async fetchAudioResponse(filePath) {
+      return request('/logs/audio_url', {
+        query: { file_path: filePath },
+        rawResponse: true,
+      });
+    },
+
+    async createPreviewCallToken({ agentId, channel = 'web' } = {}) {
+      const chosenAgent = agentId || defaultAgentId;
+      if (!chosenAgent) {
+        const err = new Error('กรุณาระบุ agent_id หรือตั้งค่า BOTNOI_AGENT_ID');
+        err.status = 400;
+        throw err;
+      }
+      return request('/call/tokens', {
+        method: 'POST',
+        body: { agent_id: chosenAgent, channel },
+      });
+    },
+  };
+}

@@ -99,6 +99,13 @@ export const DEFAULT_WEBHOOK_SETTINGS = {
   events: ['answered', 'no_answer', 'wrong_person', 'retry_scheduled'],
 };
 
+export const DEFAULT_BOTNOI_SETTINGS = {
+  agentId: '',
+  tenantId: '',
+  outboundPath: 'pstn',
+  botName: 'InnoHome Payment Reminder Bot',
+};
+
 export function createMemoryRepo() {
   const borrowers = new Map();
   const calls = new Map();
@@ -106,6 +113,7 @@ export function createMemoryRepo() {
     ['campaign_settings', DEFAULT_CAMPAIGN_SETTINGS],
     ['pdpa_settings', DEFAULT_PDPA_SETTINGS],
     ['webhook_settings', DEFAULT_WEBHOOK_SETTINGS],
+    ['botnoi_settings', DEFAULT_BOTNOI_SETTINGS],
   ]);
 
   return {
@@ -150,6 +158,11 @@ export function createMemoryRepo() {
       return calls.get(id) || null;
     },
 
+    async findCallByExternalId(externalCallId) {
+      if (!externalCallId) return null;
+      return [...calls.values()].find((c) => c.external_call_id === externalCallId) || null;
+    },
+
     async createCall(data) {
       const record = {
         id: data.id || crypto.randomUUID(),
@@ -158,6 +171,8 @@ export function createMemoryRepo() {
         transcript: [],
         identity_verified: false,
         pdpa_purged: false,
+        external_call_id: null,
+        external_log_path: null,
         webhook_error: null,
         webhook_delivered_at: null,
         ...data,
@@ -237,6 +252,13 @@ export function createSupabaseRepo(url, serviceKey) {
       return data;
     },
 
+    async findCallByExternalId(externalCallId) {
+      if (!externalCallId) return null;
+      const { data, error } = await client.from('calls').select('*').eq('external_call_id', externalCallId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data;
+    },
+
     async createCall(record) {
       const { data, error } = await client.from('calls').insert(record).select().single();
       if (error) throw new Error(error.message);
@@ -285,6 +307,8 @@ const CALL_COLUMNS = new Set([
   'summary',
   'transcript',
   'recording_url',
+  'external_call_id',
+  'external_log_path',
   'webhook_error',
   'webhook_delivered_at',
   'pdpa_expires_at',
@@ -389,6 +413,12 @@ export function createPostgresRepo(
       return normalizeCallRow(rows[0] || null);
     },
 
+    async findCallByExternalId(externalCallId) {
+      if (!externalCallId) return null;
+      const { rows } = await pool.query('select * from calls where external_call_id = $1 limit 1', [externalCallId]);
+      return normalizeCallRow(rows[0] || null);
+    },
+
     async createCall(data) {
       const borrowerId = isUuid(data.borrower_id) ? data.borrower_id : null;
       const { rows } = await pool.query(
@@ -397,13 +427,15 @@ export function createPostgresRepo(
           loan_type, amount_due, due_date, attempt, max_attempts,
           call_status, identity_verified, stage, started_at, ended_at,
           payment_intent, summary, transcript, recording_url,
+          external_call_id, external_log_path,
           webhook_error, webhook_delivered_at, pdpa_expires_at, pdpa_purged
         ) values (
           $1, $2, $3, $4, $5,
           $6, $7, $8, $9, $10,
           $11, $12, $13, $14, $15,
           $16, $17, $18::jsonb, $19,
-          $20, $21, $22, $23
+          $20, $21,
+          $22, $23, $24, $25
         ) returning *`,
         [
           borrowerId,
@@ -425,6 +457,8 @@ export function createPostgresRepo(
           data.summary ?? null,
           JSON.stringify(Array.isArray(data.transcript) ? data.transcript : []),
           data.recording_url ?? null,
+          data.external_call_id ?? null,
+          data.external_log_path ?? null,
           data.webhook_error ?? null,
           data.webhook_delivered_at ?? null,
           data.pdpa_expires_at ?? null,

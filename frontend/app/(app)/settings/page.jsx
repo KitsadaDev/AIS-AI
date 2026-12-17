@@ -2,15 +2,31 @@
 
 import { useEffect, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
-import { CheckIcon, ShieldIcon, WebhookIcon } from '@/components/Icons.jsx';
+import { BACKEND_URL } from '@/lib/supabase.js';
+import { CheckIcon, MicIcon, RefreshIcon, ShieldIcon, WebhookIcon } from '@/components/Icons.jsx';
 
 export default function SettingsPage() {
-  const { webhook, pdpa, saveWebhook, savePdpa, testWebhook, purgeOldAudioDemo } = useData();
+  const {
+    webhook,
+    pdpa,
+    botnoi,
+    botnoiStatus,
+    saveWebhook,
+    savePdpa,
+    saveBotnoi,
+    fetchBotnoiStatus,
+    syncBotnoiAgent,
+    testWebhook,
+    purgeOldAudioDemo,
+  } = useData();
   const [whForm, setWhForm] = useState(webhook);
   const [pdpaForm, setPdpaForm] = useState(pdpa);
+  const [botnoiForm, setBotnoiForm] = useState(botnoi);
   const [notice, setNotice] = useState('');
   const [errMsg, setErrMsg] = useState('');
   const [testingWh, setTestingWh] = useState(false);
+  const [checkingBotnoi, setCheckingBotnoi] = useState(false);
+  const [syncingAgent, setSyncingAgent] = useState(false);
 
   useEffect(() => {
     setWhForm(webhook);
@@ -19,6 +35,60 @@ export default function SettingsPage() {
   useEffect(() => {
     setPdpaForm(pdpa);
   }, [pdpa]);
+
+  useEffect(() => {
+    setBotnoiForm(botnoi);
+  }, [botnoi]);
+
+  async function handleCheckBotnoi() {
+    setErrMsg('');
+    setNotice('');
+    setCheckingBotnoi(true);
+    try {
+      const info = await fetchBotnoiStatus();
+      if (info?.configured) {
+        setNotice(
+          `เชื่อมต่อ Botnoi สำเร็จ · บัญชี ${info.account?.username || info.account?.email || '-'} · พบ ${info.agents?.length || 0} Agent`,
+        );
+      } else {
+        setNotice('Backend ยังไม่ได้ใส่ BOTNOI_API_KEY — กรุณาเพิ่มคีย์จากหน้า Developers ของ Botnoi Voice Console ใน backend/.env หรือ Vercel');
+      }
+    } catch (err) {
+      setErrMsg(err.message || 'ตรวจสอบการเชื่อมต่อ Botnoi ไม่สำเร็จ');
+    } finally {
+      setCheckingBotnoi(false);
+    }
+  }
+
+  async function handleSaveBotnoi(e) {
+    e.preventDefault();
+    setErrMsg('');
+    setNotice('');
+    try {
+      await saveBotnoi(botnoiForm);
+      setNotice('บันทึกค่าการเชื่อมต่อ Botnoi Voicebot เรียบร้อยแล้ว');
+    } catch (err) {
+      setErrMsg(err.message || 'บันทึกการตั้งค่า Botnoi ไม่สำเร็จ');
+    }
+  }
+
+  async function handleSyncAgent() {
+    setErrMsg('');
+    setNotice('');
+    setSyncingAgent(true);
+    try {
+      await saveBotnoi(botnoiForm);
+      const res = await syncBotnoiAgent({
+        agentId: botnoiForm.agentId || undefined,
+        botName: botnoiForm.botName || 'InnoHome Payment Reminder Bot',
+      });
+      setNotice(`ซิงก์ Thai PDPA Voice Agent ไปยัง Botnoi สำเร็จ (Agent ID: ${res?.settings?.agentId || 'สร้างใหม่แล้ว'})`);
+    } catch (err) {
+      setErrMsg(err.message || 'ซิงก์ Agent ไปยัง Botnoi ไม่สำเร็จ');
+    } finally {
+      setSyncingAgent(false);
+    }
+  }
 
   async function handleSaveWebhook(e) {
     e.preventDefault();
@@ -114,6 +184,101 @@ export default function SettingsPage() {
       {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
 
       <div className="settings-grid">
+        {/* Botnoi Agent API Integration */}
+        <form className="card settings-card" onSubmit={handleSaveBotnoi} style={{ gridColumn: '1 / -1' }}>
+          <div className="settings-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <span className="settings-icon"><MicIcon /></span>
+              <div>
+                <h2>เชื่อมต่อ Botnoi Agent API (Voicebot โทรออกจริง)</h2>
+                <p>
+                  เชื่อมกับ <code>https://backend-voicebot-stg.botnoigroup.com</code> สำหรับสร้าง Voice Agent ภาษาไทย โทรออกผ่าน SIP/PSTN Trunk และดึง Transcript + ไฟล์เสียง WAV
+                </p>
+              </div>
+            </div>
+            <span className={`stage-badge ${botnoiStatus?.configured ? 'ok' : 'neutral'}`}>
+              <span className="dot" />
+              {botnoiStatus?.configured ? 'เชื่อมต่อ Botnoi แล้ว' : 'รอใส่ BOTNOI_API_KEY ใน Backend'}
+            </span>
+          </div>
+
+          <div className="row-2">
+            <label className="input-group">
+              ชื่อ Agent บน Botnoi
+              <input
+                value={botnoiForm.botName}
+                onChange={(e) => setBotnoiForm({ ...botnoiForm, botName: e.target.value })}
+                placeholder="InnoHome Payment Reminder Bot"
+              />
+            </label>
+            <label className="input-group">
+              Agent ID (เช่น agt_0123456789ab — เว้นว่างเมื่อกดซิงก์เพื่อสร้างใหม่)
+              {botnoiStatus?.agents?.length > 0 ? (
+                <select
+                  value={botnoiForm.agentId}
+                  onChange={(e) => setBotnoiForm({ ...botnoiForm, agentId: e.target.value })}
+                >
+                  <option value="">-- สร้าง Agent ใหม่ --</option>
+                  {botnoiStatus.agents.map((ag) => (
+                    <option key={ag.agent_id} value={ag.agent_id}>
+                      {ag.name} ({ag.agent_id})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  value={botnoiForm.agentId}
+                  onChange={(e) => setBotnoiForm({ ...botnoiForm, agentId: e.target.value })}
+                  placeholder="agt_0123456789ab"
+                />
+              )}
+            </label>
+          </div>
+
+          <div className="row-2">
+            <label className="input-group">
+              Setup / Tenant ID (ดึงอัตโนมัติจาก GET /me เมื่อเว้นว่าง)
+              <input
+                value={botnoiForm.tenantId}
+                onChange={(e) => setBotnoiForm({ ...botnoiForm, tenantId: e.target.value })}
+                placeholder="6a0000000000000000000001 (อัตโนมัติ)"
+              />
+            </label>
+            <label className="input-group">
+              เส้นทางโทรออก (Outbound Path)
+              <select
+                value={botnoiForm.outboundPath}
+                onChange={(e) => setBotnoiForm({ ...botnoiForm, outboundPath: e.target.value })}
+              >
+                <option value="pstn">PSTN — โทรออกเบอร์มือถือไทย (+66)</option>
+                <option value="pbx">PBX — โทรออกผ่านเบอร์ภายในตู้สาขา</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="small muted" style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 12, padding: '10px 14px', lineHeight: 1.65 }}>
+            <div>
+              <strong>Botnoi Webhook Receiver URL (นำไประบุในหน้า Developers ของ Botnoi):</strong>{' '}
+              <code>{`${BACKEND_URL || 'https://<backend-domain>.vercel.app'}/api/botnoi/webhook`}</code>
+            </div>
+            <div>
+              รองรับการตรวจลายเซ็น <code>X-Webhook-Signature-V2</code> และดึงไฟล์เสียง <code>GET /logs/audio_url</code> ผ่าน Backend โดยไม่เปิดเผย <code>BOTNOI_API_KEY</code>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <button type="submit" className="btn btn-brand btn-sm">
+              <CheckIcon /> บันทึกค่า Botnoi
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={handleCheckBotnoi} disabled={checkingBotnoi}>
+              <RefreshIcon /> {checkingBotnoi ? 'กำลังตรวจสอบ…' : 'ตรวจสอบการเชื่อมต่อ Botnoi'}
+            </button>
+            <button type="button" className="btn btn-dark btn-sm" onClick={handleSyncAgent} disabled={syncingAgent}>
+              <MicIcon width={15} height={15} /> {syncingAgent ? 'กำลังซิงก์ Agent…' : 'สร้าง/ซิงก์ Thai Agent ไปยัง Botnoi'}
+            </button>
+          </div>
+        </form>
+
         {/* Webhook / API */}
         <form className="card settings-card" onSubmit={handleSaveWebhook}>
           <div className="settings-head">

@@ -37,10 +37,11 @@ const FILTERS = [
 ];
 
 export default function DashboardPage() {
-  const { calls, borrowers, campaign, retryWebhook, simulateOutboundCall } = useData();
+  const { calls, borrowers, campaign, retryWebhook, simulateOutboundCall, syncBotnoiCall } = useData();
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(calls[0]?.id || null);
   const [playingId, setPlayingId] = useState(null);
+  const [syncingId, setSyncingId] = useState(null);
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
@@ -101,6 +102,20 @@ export default function DashboardPage() {
       window.setTimeout(() => setToast(''), 4000);
     } catch (err) {
       setErrMsg(err.message || 'ส่ง Webhook ใหม่ไม่สำเร็จ');
+    }
+  }
+
+  async function handleSyncBotnoi(callId) {
+    setErrMsg('');
+    setSyncingId(callId);
+    try {
+      const res = await syncBotnoiCall(callId);
+      setToast(`ซิงก์สถานะจาก Botnoi สำเร็จ (สถานะ: ${res?.botnoi?.status || res?.call?.call_status || 'updated'})`);
+      window.setTimeout(() => setToast(''), 4000);
+    } catch (err) {
+      setErrMsg(err.message || 'ซิงก์สถานะสายจาก Botnoi ไม่สำเร็จ');
+    } finally {
+      setSyncingId(null);
     }
   }
 
@@ -288,7 +303,19 @@ export default function DashboardPage() {
                     <span>{formatDuration(durationSec(activeCall))}</span>
                   </div>
                 </div>
-                <StageBadge call={activeCall} />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+                  <StageBadge call={activeCall} />
+                  {activeCall.external_call_id && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={syncingId === activeCall.id}
+                      onClick={() => handleSyncBotnoi(activeCall.id)}
+                    >
+                      <RefreshIcon /> {syncingId === activeCall.id ? 'กำลังซิงก์…' : 'ซิงก์ Botnoi'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="detail-body">

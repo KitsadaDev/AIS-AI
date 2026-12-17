@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useData } from '@/lib/store.jsx';
+import { isDemoMode } from '@/lib/supabase.js';
 import { PhoneIcon, SearchIcon, UploadIcon } from '@/components/Icons.jsx';
 import { LoanTypeTag } from '@/components/ui.jsx';
 import { buildBorrowersTemplateCsv, parseBorrowersCsv } from '@/lib/csv.js';
@@ -27,7 +28,7 @@ function createEmptyForm() {
 export default function BorrowersPage() {
   const router = useRouter();
   const fileRef = useRef(null);
-  const { borrowers, campaign, upsertBorrowers, deleteBorrower, simulateOutboundCall } = useData();
+  const { borrowers, campaign, botnoi, upsertBorrowers, deleteBorrower, simulateOutboundCall, placeBotnoiCall } = useData();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -154,10 +155,21 @@ export default function BorrowersPage() {
     }
   }
 
-  function handleCallNow(b) {
+  async function handleCallNow(b) {
+    setErrMsg('');
     if (b.payment_status === 'paid') {
       setErrMsg('สัญญานี้ชำระแล้ว ระบบจะข้ามการโทรแจ้งเตือนอัตโนมัติ');
       return;
+    }
+    if (!isDemoMode && botnoi?.agentId) {
+      try {
+        await placeBotnoiCall(b);
+        router.push('/dashboard');
+        return;
+      } catch (err) {
+        setErrMsg(err.message || 'ไม่สามารถสั่งโทรออกผ่าน Botnoi ได้');
+        return;
+      }
     }
     simulateOutboundCall(b, 'answered');
     router.push('/dashboard');

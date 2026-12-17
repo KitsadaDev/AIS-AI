@@ -3,18 +3,23 @@ import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createMemoryRepo, createPostgresRepo, createSupabaseRepo, hasRealDatabaseUrl } from './lib/repo.js';
 import { createWebhookClient, buildWebhookPayload } from './lib/webhook.js';
+import { createBotnoiClient, verifyBotnoiWebhookV2 } from './lib/botnoi.js';
 import {
   bangkokDateString,
+  getBotnoiSettings,
   getCampaignSettings,
   getPdpaSettings,
   getWebhookSettings,
   httpError,
   isValidIsoDate,
   listEligibleBorrowers,
+  placeBotnoiOutboundCall,
   purgeExpiredPdpaData,
   pushCallToWebhook,
   recordVerification,
   saveCallResult,
+  syncBotnoiCallStatus,
+  syncBotnoiInnoHomeAgent,
   triggerOutboundCall,
 } from './lib/pipeline.js';
 import { normalizePhone } from './lib/phone.js';
@@ -27,7 +32,7 @@ function safeKeyEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function createApp({ config = loadConfig(), repo, webhook } = {}) {
+export function createApp({ config = loadConfig(), repo, webhook, botnoi } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
     ? createSupabaseRepo(config.supabaseUrl, config.supabaseServiceKey)
     : hasRealDatabaseUrl(config.databaseUrl)
@@ -42,6 +47,16 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
     defaultUrl: config.companyWebhookUrl,
     defaultSecret: config.companyWebhookSecret,
   });
+
+  botnoi ??= createBotnoiClient({
+    apiKey: config.botnoiApiKey,
+    baseUrl: config.botnoiBaseUrl,
+    tenantId: config.botnoiTenantId,
+    defaultAgentId: config.botnoiAgentId,
+    outboundPath: config.botnoiOutboundPath,
+  });
+
+  const seenBotnoiEvents = new Set();
 
   const app = express();
   app.disable('x-powered-by');
@@ -58,7 +73,14 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
     next();
   });
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        req.rawBody = buf.toString('utf8');
+      },
+    }),
+  );
 
   const requireVoicebot = (req, _res, next) => {
     if (!config.voicebotApiKey && (repo.kind === 'memory' || config.allowDevNoAuth)) return next();
@@ -96,8 +118,180 @@ export function createApp({ config = loadConfig(), repo, webhook } = {}) {
       ok: true,
       service: 'innohome-ais-voicebot-backend',
       store: repo.kind,
+      botnoiConfigured: botnoi.configured,
       dataResidency: config.dataResidencyRegion,
     });
+  });
+
+  // ---------- Botnoi Agent API Integration ----------
+  app.get('/api/botnoi/status', requireStaff, async (_req, res) => {
+    const saved = await getBotnoiSettings(repo, config);
+    if (!botnoi.configured) {
+      return res.json({
+        configured: false,
+        baseUrl: botnoi.baseUrl,
+        settings: saved,
+        account: null,
+        agents: [],
+        trunk: null,
+      });
+    }
+
+    const [account, agents] = await Promise.all([
+      botnoi.getMe(),
+      botnoi.listAgents().catch(() => []),
+    ]);
+    const tenantId = saved.tenantId || account?._id || '';
+    let trunk = null;
+    if (tenantId) {
+      trunk = await botnoi.getTrunkStatus(tenantId).catch((err) => ({ error: err.message }));
+    }
+
+    res.json({
+      configured: true,
+      baseUrl: botnoi.baseUrl,
+      settings: { ...saved, tenantId },
+      account: account
+        ? {
+            id: account._id,
+            username: account.username,
+            email: account.email,
+            permissions: account.permissions || [],
+            verified: Boolean(account.verified),
+          }
+        : null,
+      agents: Array.isArray(agents) ? agents : [],
+      trunk,
+    });
+  });
+
+  app.get('/api/settings/botnoi', requireStaff, async (_req, res) => {
+    res.json(await getBotnoiSettings(repo, config));
+  });
+
+  app.put('/api/settings/botnoi', requireStaff, async (req, res) => {
+    const current = await getBotnoiSettings(repo, config);
+    const body = req.body || {};
+    const next = {
+      ...current,
+      ...(body.agentId !== undefined ? { agentId: String(body.agentId).trim() } : {}),
+      ...(body.tenantId !== undefined ? { tenantId: String(body.tenantId).trim() } : {}),
+      ...(body.outboundPath !== undefined ? { outboundPath: body.outboundPath === 'pbx' ? 'pbx' : 'pstn' } : {}),
+      ...(body.botName !== undefined ? { botName: String(body.botName).trim() || current.botName } : {}),
+    };
+    await repo.setSetting('botnoi_settings', next);
+    res.json(next);
+  });
+
+  app.post('/api/botnoi/agents/sync', requireStaff, async (req, res) => {
+    const result = await syncBotnoiInnoHomeAgent(repo, botnoi, config, req.body || {});
+    res.json(result);
+  });
+
+  app.post('/api/botnoi/calls', requireStaff, async (req, res) => {
+    const result = await placeBotnoiOutboundCall(repo, botnoi, config, {
+      borrowerId: req.body?.borrower_id,
+      attempt: req.body?.attempt,
+      agentId: req.body?.agent_id,
+      path: req.body?.path,
+    });
+    res.status(201).json(result);
+  });
+
+  app.post('/api/botnoi/calls/:id/sync', requireStaff, async (req, res) => {
+    const result = await syncBotnoiCallStatus(repo, botnoi, webhook, config, req.params.id);
+    res.json(result);
+  });
+
+  app.get('/api/botnoi/audio', requireStaff, async (req, res) => {
+    const filePath = String(req.query.file_path || '').trim();
+    if (!filePath || !filePath.endsWith('.txt')) {
+      throw httpError(400, 'กรุณาระบุ file_path ของบันทึกสนทนา Botnoi (.txt)');
+    }
+    const upstream = await botnoi.fetchAudioResponse(filePath);
+    res.set('Content-Type', upstream.headers.get('content-type') || 'audio/wav');
+    res.set('Content-Disposition', upstream.headers.get('content-disposition') || 'inline; filename=audio.wav');
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
+  });
+
+  app.post('/api/botnoi/preview-token', requireStaff, async (req, res) => {
+    const saved = await getBotnoiSettings(repo, config);
+    const tokenRes = await botnoi.createPreviewCallToken({
+      agentId: req.body?.agent_id || saved.agentId,
+      channel: req.body?.channel === 'sip' ? 'sip' : 'web',
+    });
+    res.json(tokenRes);
+  });
+
+  // Botnoi Webhook Receiver (รองรับทั้ง Developer Webhook V2 Signature และ Agent Call-End Webhook)
+  app.post('/api/botnoi/webhook', async (req, res) => {
+    const v2Sig = req.get('x-webhook-signature-v2');
+    const v2Id = req.get('x-webhook-id');
+    const v2Ts = req.get('x-webhook-timestamp');
+    const v2Event = req.get('x-webhook-event');
+    const secret = config.botnoiWebhookSecret || config.voicebotApiKey || '';
+
+    if (v2Sig) {
+      const valid = verifyBotnoiWebhookV2({
+        timestamp: v2Ts,
+        deliveryId: v2Id,
+        signature: v2Sig,
+        rawBody: req.rawBody || JSON.stringify(req.body || {}),
+        secret,
+      });
+      if (!valid) throw httpError(401, 'ลายเซ็น X-Webhook-Signature-V2 ไม่ถูกต้อง');
+    } else if (secret) {
+      const apiKey = req.get('x-api-key') || '';
+      const bearer = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+      if (!safeKeyEqual(apiKey, secret) && !safeKeyEqual(bearer, secret)) {
+        throw httpError(401, 'Webhook credential ไม่ถูกต้อง');
+      }
+    }
+
+    const body = req.body || {};
+    const eventId = body.id || v2Id || '';
+    if (eventId && seenBotnoiEvents.has(eventId)) {
+      return res.json({ ok: true, duplicate: true });
+    }
+    if (eventId) {
+      seenBotnoiEvents.add(eventId);
+      if (seenBotnoiEvents.size > 1000) {
+        const first = seenBotnoiEvents.values().next().value;
+        seenBotnoiEvents.delete(first);
+      }
+    }
+
+    const externalCallId =
+      body.call_id ||
+      body.data?.call_id ||
+      body.data?.conversation_id ||
+      body.conversation_id ||
+      body.session_id ||
+      '';
+    const matchedCall = externalCallId ? await repo.findCallByExternalId(externalCallId) : null;
+
+    if (matchedCall) {
+      if (v2Event === 'conversation.agent_message' && body.data?.message?.text) {
+        const msg = body.data.message;
+        const nextTranscript = [
+          ...(matchedCall.transcript || []),
+          { role: msg.role === 'user' ? 'customer' : 'bot', text: msg.text },
+        ];
+        await repo.updateCall(matchedCall.id, { transcript: nextTranscript });
+      } else if (v2Event === 'conversation.closed' || body.type === 'conversation.closed' || body.summary || body.transcript) {
+        await saveCallResult(repo, webhook, config, matchedCall.id, {
+          call_status: body.call_status || 'answered',
+          summary: body.summary || matchedCall.summary,
+          payment_intent: body.payment_intent || matchedCall.payment_intent,
+          transcript: Array.isArray(body.transcript) ? body.transcript : matchedCall.transcript,
+          recording_url: body.recording_url || matchedCall.recording_url,
+          ended_at: body.data?.closed_at || body.ended_at || new Date().toISOString(),
+        });
+      }
+    }
+
+    res.json({ ok: true, event: v2Event || body.type || 'agent_webhook', matched: Boolean(matchedCall) });
   });
 
   // ---------- API สำหรับ AIS AI Voice Bot ----------
