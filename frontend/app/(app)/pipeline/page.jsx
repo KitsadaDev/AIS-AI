@@ -17,7 +17,7 @@ import { formatPhone } from '@/lib/phone.js';
 
 const COLUMNS = [
   { key: 'retry_scheduled', title: 'รอโทรซ้ำครั้งที่ 2', sub: 'ไม่รับสายรอบแรก โทรซ้ำได้อีก 1 ครั้ง', tone: 'warn' },
-  { key: 'dialing', title: 'กำลังโทร / ถอดเสียง', sub: 'AIS Voice Bot กำลังทำงาน', tone: 'neutral' },
+  { key: 'dialing', title: 'กำลังโทร / ถอดเสียง', sub: 'AIS Voice Bot กำลังทำงาน', tone: 'info' },
   { key: 'wrong_person', title: 'ไม่ใช่เจ้าตัว (PDPA)', sub: 'วางสายสุภาพ ไม่เปิดเผยยอด', tone: 'neutral' },
   { key: 'failed', title: 'ส่ง Webhook ไม่สำเร็จ', sub: 'กดส่งใหม่เข้าระบบ InnoHome ได้', tone: 'fail' },
   { key: 'sent', title: 'เสร็จสมบูรณ์', sub: 'ส่งผล + สรุป + ไฟล์เสียงแล้ว', tone: 'ok' },
@@ -124,7 +124,7 @@ export default function PipelinePage() {
               return c.stage === col.key;
             });
             return (
-              <div key={col.key} className="kanban-col">
+              <div key={col.key} className={`kanban-col tone-${col.tone}`}>
                 <div className="kanban-head">
                   <div>
                     <div className="kanban-head-title">

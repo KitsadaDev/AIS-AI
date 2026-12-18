@@ -28,9 +28,9 @@ export function BrandMark({ size = 36 }) {
   );
 }
 
-export function Brand({ size = 36, sub = 'AIS AI Voice Bot · InnoHome' }) {
+export function Brand({ size = 36, sub = 'AIS AI Voice Bot · InnoHome', tone = 'light' }) {
   return (
-    <span className="brand">
+    <span className={`brand${tone === 'dark' ? ' brand-dark' : ''}`}>
       <BrandMark size={size} />
       <span className="brand-text">
         <span className="brand-name">InnoHome Voice</span>

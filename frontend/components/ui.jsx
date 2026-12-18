@@ -46,7 +46,7 @@ export function StageBadge({ call }) {
 
 export function LoanTypeTag({ type }) {
   return (
-    <span className={`tag ${type === 'ขายฝาก' ? 'tag-accent' : 'tag-neutral'}`}>
+    <span className={`tag ${type === 'ขายฝาก' ? 'tag-accent' : 'tag-info'}`}>
       สินเชื่อ{type || 'ขายฝาก'}
     </span>
   );

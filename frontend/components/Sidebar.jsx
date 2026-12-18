@@ -67,7 +67,7 @@ export default function Sidebar() {
     <aside className={'sidebar' + (isCollapsed ? ' collapsed' : '')} aria-label="แถบนำทางหลัก">
       <div className="sidebar-brand-row">
         <Link href="/" aria-label="กลับหน้าแรก InnoHome Voice" style={{ textDecoration: 'none', minWidth: 0 }}>
-          <Brand size={34} sub="AIS AI Voice Bot" />
+          <Brand size={34} sub="AIS AI Voice Bot" tone="dark" />
         </Link>
         <button
           type="button"
@@ -117,7 +117,7 @@ export default function Sidebar() {
           <span className="sidebar-quota-title">AIS Voice Bot</span>
           <span className="status-pill">{campaign?.pilotMode ? 'Pilot' : 'พร้อมทำงาน'}</span>
         </div>
-        <div className="text-xs text-muted">
+        <div className="sidebar-quota-sub">
           Caller ID: <span className="num">{campaign?.callerId || '02-114-8899'}</span>
         </div>
         <div className="quota-row">
@@ -136,11 +136,11 @@ export default function Sidebar() {
         >
           <span className="progress-fill" style={{ width: `${usagePercent}%` }} />
         </div>
-        {isDemoSession && <span className="tag tag-accent">โหมดข้อมูลตัวอย่าง</span>}
+        {isDemoSession && <span className="tag tag-dark-accent" style={{ alignSelf: 'flex-start' }}>โหมดข้อมูลตัวอย่าง</span>}
       </div>
 
       <div className="user-box">
-        <span className="avatar" aria-hidden="true">
+        <span className="avatar avatar-dark" aria-hidden="true">
           {displayName(user).charAt(0).toUpperCase()}
         </span>
         <span className="user-text">
@@ -149,7 +149,7 @@ export default function Sidebar() {
         </span>
         <button
           type="button"
-          className="btn btn-ghost btn-icon-sm"
+          className="btn btn-dark-ghost btn-icon-sm"
           onClick={logout}
           aria-label="ออกจากระบบ"
           title="ออกจากระบบ"

@@ -207,13 +207,13 @@ export default function LandingPage() {
 
       <div className="lp-nav-wrap">
         <header className="lp-nav">
-          <Brand size={34} sub="AIS AI Voice Bot · InnoHome" />
+          <Brand size={34} sub="AIS AI Voice Bot · InnoHome" tone="dark" />
           <nav className="lp-nav-links" aria-label="ส่วนเนื้อหา">
             <a href="#workflow">ขั้นตอนการทำงาน</a>
             <a href="#brief-qa">คำตอบตามบรีฟ</a>
             <a href="#pricing">แพ็กเกจ & ประเมินราคา</a>
           </nav>
-          <Link href={ctaHref} className="btn btn-secondary btn-sm">
+          <Link href={ctaHref} className="btn btn-dark-secondary btn-sm">
             {user ? 'เปิดคอนโซล' : 'เข้าสู่ระบบ'}
           </Link>
         </header>
@@ -224,7 +224,7 @@ export default function LandingPage() {
           <div className="lp-hero-inner">
             <div className="lp-hero-text">
               <div>
-                <span className="tag tag-accent">ข้อเสนอโซลูชัน · บริษัท อินโนเวสเตอร์ จำกัด (InnoHome)</span>
+                <span className="tag tag-dark-accent">ข้อเสนอโซลูชัน · บริษัท อินโนเวสเตอร์ จำกัด (InnoHome)</span>
               </div>
               <h1>
                 AI Voice Bot โทรแจ้งเตือนก่อนครบงวด <em>ปลอดภัยตาม PDPA</em>
@@ -238,7 +238,7 @@ export default function LandingPage() {
                   {user ? 'เข้าสู่คอนโซลจัดการ' : 'ทดลองคอนโซลเดโมทันที'}
                   <ArrowRightIcon />
                 </Link>
-                <button type="button" className="btn btn-secondary btn-lg" onClick={handleSpeak}>
+                <button type="button" className="btn btn-dark-secondary btn-lg" onClick={handleSpeak}>
                   {speaking ? <StopIcon /> : <PlayIcon />}
                   {speaking ? 'หยุดเสียงตัวอย่าง' : 'ฟังเดโมเสียงภาษาไทย'}
                 </button>
@@ -427,9 +427,9 @@ export default function LandingPage() {
             </div>
 
             <div className="lp-calc-result">
-              <span className="text-xs text-muted">แพ็กเกจที่แนะนำ</span>
+              <span className="quota-panel-label">แพ็กเกจที่แนะนำ</span>
               <div className="lp-calc-pkg">{estPackage}</div>
-              <Link href={ctaHref} className="btn btn-secondary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'var(--space-1)' }}>
+              <Link href={ctaHref} className="btn btn-dark-secondary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'var(--space-1)' }}>
                 เปิดคอนโซลเดโม <ArrowRightIcon />
               </Link>
             </div>

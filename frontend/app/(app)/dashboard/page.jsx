@@ -215,10 +215,10 @@ export default function DashboardPage() {
       )}
 
       {/* Clean Campaign & Quota Summary */}
-      <section className="card summary-strip" aria-label="สรุปแคมเปญและโควตานาที">
+      <section className="summary-strip" aria-label="สรุปแคมเปญและโควตานาที">
         <div className="summary-strip-copy">
           <div>
-            <span className="tag tag-accent">
+            <span className="tag tag-dark-accent">
               {campaign.pilotMode ? 'โหมดทดลอง Pilot 5–10 ราย' : 'เปิดใช้งานแจ้งเตือนอัตโนมัติ'}
             </span>
           </div>
@@ -256,11 +256,11 @@ export default function DashboardPage() {
             <span className="usage-ring-label num">{usagePct}%</span>
           </div>
           <div className="quota-panel-copy">
-            <span className="text-xs text-muted">โควตานาทีคงเหลือเดือนนี้</span>
+            <span className="quota-panel-label">โควตานาทีคงเหลือเดือนนี้</span>
             <span className="quota-panel-value num">
               <NumberTicker value={remainingMinutes} /> <small>/ {MONTHLY_MINUTES} นาที</small>
             </span>
-            <span className="text-xs text-muted">แพ็กเกจ Starter · 40–60 สาย/เดือน</span>
+            <span className="quota-panel-label">แพ็กเกจ Starter · 40–60 สาย/เดือน</span>
           </div>
         </div>
       </section>
@@ -290,40 +290,40 @@ export default function DashboardPage() {
               <span className="stat-sub">เฉลี่ย 1–2 นาที/สาย · ภาษาไทย</span>
             </article>
 
-            <article className="card stat">
+            <article className="card stat stat-tone-ok">
               <div className="stat-top">
                 <span className="stat-label">ยืนยันตัวตนสำเร็จ</span>
                 <span className="stat-icon tone-ok">
                   <CheckIcon width={16} height={16} />
                 </span>
               </div>
-              <div className="stat-value">
+              <div className="stat-value tone-ok">
                 <NumberTicker value={answeredCount} />
               </div>
               <span className="stat-sub">แจ้งเตือนครบงวดเรียบร้อย</span>
             </article>
 
-            <article className="card stat">
+            <article className="card stat stat-tone-warn">
               <div className="stat-top">
                 <span className="stat-label">รอโทรซ้ำครั้งที่ 2</span>
                 <span className="stat-icon tone-warn">
                   <ClockIcon width={16} height={16} />
                 </span>
               </div>
-              <div className="stat-value">
+              <div className={'stat-value' + (retryCount > 0 ? ' tone-warn' : '')}>
                 <NumberTicker value={retryCount} />
               </div>
               <span className="stat-sub">ไม่รับสายรอบแรก โทรซ้ำได้อีก 1 ครั้ง</span>
             </article>
 
-            <article className="card stat">
+            <article className="card stat stat-tone-fail">
               <div className="stat-top">
                 <span className="stat-label">ส่ง Webhook พลาด</span>
                 <span className="stat-icon tone-fail">
                   <AlertIcon width={16} height={16} />
                 </span>
               </div>
-              <div className="stat-value">
+              <div className={'stat-value' + (failedCount > 0 ? ' tone-fail' : '')}>
                 <NumberTicker value={failedCount} />
               </div>
               <span className="stat-sub">
@@ -436,12 +436,17 @@ export default function DashboardPage() {
           ) : (
             <>
               <div className="detail-header">
-                <div className="detail-title">
-                  <h2>{activeCall.borrower_name}</h2>
-                  <div className="detail-meta">
-                    <span className="num">{formatPhone(activeCall.target_phone)}</span>
-                    <span className="num">สัญญา {activeCall.contract_no}</span>
-                    <span className="num">{formatDuration(durationSec(activeCall))}</span>
+                <div className="detail-identity">
+                  <span className="avatar" aria-hidden="true">
+                    {initialOf(activeCall.borrower_name)}
+                  </span>
+                  <div className="detail-title">
+                    <h2>{activeCall.borrower_name}</h2>
+                    <div className="detail-meta">
+                      <span className="num">{formatPhone(activeCall.target_phone)}</span>
+                      <span className="num">สัญญา {activeCall.contract_no}</span>
+                      <span className="num">{formatDuration(durationSec(activeCall))}</span>
+                    </div>
                   </div>
                 </div>
                 <div className="detail-header-actions">

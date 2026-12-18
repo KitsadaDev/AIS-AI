@@ -50,15 +50,15 @@ export default function LoginPage() {
 
       <section className="login-info" aria-label="ข้อมูลระบบ">
         <Link href="/" style={{ textDecoration: 'none', alignSelf: 'flex-start' }}>
-          <Brand size={36} sub="AIS AI Voice Bot · InnoHome" />
+          <Brand size={36} sub="AIS AI Voice Bot · InnoHome" tone="dark" />
         </Link>
 
         <div className="login-info-body">
           <div>
-            <span className="tag tag-accent">สินเชื่อขายฝากและจำนองอสังหาริมทรัพย์</span>
+            <span className="tag tag-dark-accent">สินเชื่อขายฝากและจำนองอสังหาริมทรัพย์</span>
           </div>
           <h1>ระบบโทรแจ้งเตือนก่อนครบงวด สำหรับทีมงาน InnoHome</h1>
-          <p className="text-base text-secondary">
+          <p className="login-info-lead">
             ควบคุมรายชื่อผู้กู้ กฎการโทรออกอัตโนมัติ การถอดเสียงภาษาไทย และสถานะการส่ง Webhook ได้ครบในคอนโซลเดียว
           </p>
           <ul className="login-checklist">
@@ -73,7 +73,7 @@ export default function LoginPage() {
           </ul>
         </div>
 
-        <p className="text-xs text-muted">
+        <p className="login-info-foot">
           จัดเก็บข้อมูลในประเทศไทย (Thailand Region) · ลบไฟล์เสียงอัตโนมัติตามนโยบาย PDPA
         </p>
       </section>
