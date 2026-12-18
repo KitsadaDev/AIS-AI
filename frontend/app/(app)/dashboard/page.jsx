@@ -3,16 +3,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/store.jsx';
-import { BrandMark, SoundWaves } from '@/components/Brand.jsx';
-import { AlertIcon, CheckIcon, ClockIcon, PhoneIcon, PlayIcon, RefreshIcon, ShieldIcon } from '@/components/Icons.jsx';
-import { CallTracker, LoanTypeTag, StageBadge } from '@/components/ui.jsx';
 import {
-  BlurFadeText,
-  NumberTicker,
-  ShimmerButton,
-  SpotlightCard,
-  VoiceWaveform,
-} from '@/components/MotionUI.jsx';
+  AlertIcon,
+  CheckIcon,
+  ClockIcon,
+  PhoneIcon,
+  PlayIcon,
+  RefreshIcon,
+  ShieldIcon,
+  StopIcon,
+  VolumeIcon,
+} from '@/components/Icons.jsx';
+import {
+  AlertBanner,
+  CallTracker,
+  EmptyState,
+  LoanTypeTag,
+  Skeleton,
+  Spinner,
+  StageBadge,
+} from '@/components/ui.jsx';
+import { FadeIn, NumberTicker } from '@/components/MotionUI.jsx';
 import { formatPhone } from '@/lib/phone.js';
 import {
   MONTHLY_MINUTES,
@@ -37,13 +48,14 @@ const FILTERS = [
 ];
 
 export default function DashboardPage() {
-  const { calls, borrowers, campaign, retryWebhook, simulateOutboundCall, syncBotnoiCall } = useData();
+  const { calls, borrowers, campaign, loading, retryWebhook, simulateOutboundCall, syncBotnoiCall } = useData();
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(calls[0]?.id || null);
   const [playingId, setPlayingId] = useState(null);
   const [syncingId, setSyncingId] = useState(null);
+  const [retryingId, setRetryingId] = useState(null);
   const [toast, setToast] = useState('');
-  const [errMsg, setErrMsg] = useState('');
+  const [errState, setErrState] = useState(null);
 
   useEffect(() => {
     return () => {
@@ -52,6 +64,17 @@ export default function DashboardPage() {
       }
     };
   }, []);
+
+  const counts = useMemo(
+    () => ({
+      all: calls.length,
+      answered: calls.filter((c) => c.call_status === 'answered').length,
+      retry: calls.filter((c) => c.stage === 'retry_scheduled').length,
+      wrong_person: calls.filter((c) => c.stage === 'wrong_person').length,
+      failed: calls.filter((c) => c.stage === 'failed').length,
+    }),
+    [calls],
+  );
 
   const filteredCalls = useMemo(() => {
     return calls.filter((c) => {
@@ -71,18 +94,23 @@ export default function DashboardPage() {
   const usedMinutes = monthMinutesUsed(calls);
   const remainingMinutes = Math.max(0, MONTHLY_MINUTES - usedMinutes);
   const usagePct = Math.min(100, Math.round((usedMinutes / MONTHLY_MINUTES) * 100));
-  const ringCircumference = 2 * Math.PI * 33;
+  const ringCircumference = 2 * Math.PI * 27;
 
   const answeredCount = calls.filter((c) => c.identity_verified).length;
-  const retryCount = calls.filter((c) => c.stage === 'retry_scheduled').length;
-  const failedCount = calls.filter((c) => c.stage === 'failed').length;
+  const retryCount = counts.retry;
+  const failedCount = counts.failed;
   const unpaidPilot = borrowers.filter((b) => b.payment_status === 'unpaid' && b.is_pilot);
 
   function triggerQuickSim(scenario) {
-    setErrMsg('');
+    setErrState(null);
     const target = unpaidPilot[0] || borrowers.find((b) => b.payment_status === 'unpaid');
     if (!target) {
-      setErrMsg('ไม่มีรายชื่อผู้กู้ที่ยังไม่ชำระ กรุณาเพิ่มผู้กู้หรือเปลี่ยนสถานะในหน้ารายชื่อผู้กู้ก่อนจำลองโทร');
+      setErrState({
+        message: 'ไม่มีรายชื่อผู้กู้ที่สถานะ "ยังไม่ชำระ" สำหรับจำลองการโทร',
+        hint: 'เพิ่มรายชื่อผู้กู้ใหม่หรือสลับสถานะการชำระในหน้ารายชื่อผู้กู้ก่อนเริ่มจำลองโทรออก',
+        linkHref: '/customers',
+        linkLabel: 'ไปหน้ารายชื่อผู้กู้',
+      });
       return;
     }
     const created = simulateOutboundCall(target, scenario);
@@ -95,25 +123,38 @@ export default function DashboardPage() {
   }
 
   async function handleRetryWebhook(callId) {
-    setErrMsg('');
+    setErrState(null);
+    setRetryingId(callId);
     try {
       await retryWebhook(callId);
       setToast('ส่งผลลัพธ์สายเข้า Webhook ของบริษัท InnoHome ใหม่เรียบร้อยแล้ว');
       window.setTimeout(() => setToast(''), 4000);
     } catch (err) {
-      setErrMsg(err.message || 'ส่ง Webhook ใหม่ไม่สำเร็จ');
+      setErrState({
+        message: err.message || 'ส่งผลเข้า Webhook ใหม่ไม่สำเร็จ',
+        hint: 'ตรวจสอบ Webhook Endpoint URL และ Signing Secret ในหน้าตั้งค่า Webhook & PDPA',
+        linkHref: '/settings',
+        linkLabel: 'ตรวจสอบตั้งค่า Webhook',
+      });
+    } finally {
+      setRetryingId(null);
     }
   }
 
   async function handleSyncBotnoi(callId) {
-    setErrMsg('');
+    setErrState(null);
     setSyncingId(callId);
     try {
       const res = await syncBotnoiCall(callId);
       setToast(`ซิงก์สถานะจาก Botnoi สำเร็จ (สถานะ: ${res?.botnoi?.status || res?.call?.call_status || 'updated'})`);
       window.setTimeout(() => setToast(''), 4000);
     } catch (err) {
-      setErrMsg(err.message || 'ซิงก์สถานะสายจาก Botnoi ไม่สำเร็จ');
+      setErrState({
+        message: err.message || 'ซิงก์สถานะสายจาก Botnoi ไม่สำเร็จ',
+        hint: 'ตรวจสอบการเชื่อมต่อ Botnoi API Key และ Agent ID ในหน้าตั้งค่า',
+        linkHref: '/settings',
+        linkLabel: 'ไปหน้าตั้งค่า Botnoi',
+      });
     } finally {
       setSyncingId(null);
     }
@@ -135,127 +176,212 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="main">
+    <main id="main-content" className="main">
       <header className="page-header">
         <div className="page-title">
           <span className="eyebrow">{formatLongToday()}</span>
-          <h1>{greeting()} · คอนโซลแจ้งเตือนครบงวด InnoHome</h1>
+          <h1>{greeting()} · คอนโซลแจ้งเตือนครบงวด</h1>
         </div>
         <div className="actions">
-          <ShimmerButton className="btn btn-brand btn-sm" onClick={() => triggerQuickSim('answered')}>
-            <PhoneIcon width={16} height={16} /> จำลองโทรเตือน (รับสาย)
-          </ShimmerButton>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => triggerQuickSim('wrong_person')}>
-            <ShieldIcon width={16} height={16} /> จำลองไม่ใช่เจ้าตัว (PDPA)
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => triggerQuickSim('answered')}>
+            <PhoneIcon width={16} height={16} /> จำลองโทรเตือน
           </button>
-          <Link href="/customers" className="btn btn-dark btn-sm">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerQuickSim('wrong_person')}>
+            <ShieldIcon width={16} height={16} /> จำลองไม่ใช่เจ้าตัว
+          </button>
+          <Link href="/customers" className="btn btn-ghost btn-sm">
             จัดการรายชื่อผู้กู้
           </Link>
         </div>
       </header>
 
-      {toast && <div className="alert" role="status">{toast}</div>}
-      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
+      {toast && (
+        <AlertBanner variant="success" message={toast} onDismiss={() => setToast('')} />
+      )}
+      {errState && (
+        <AlertBanner
+          variant="error"
+          message={errState.message}
+          hint={errState.hint}
+          onDismiss={() => setErrState(null)}
+          action={
+            errState.linkHref ? (
+              <Link href={errState.linkHref} className="btn btn-secondary btn-sm">
+                {errState.linkLabel}
+              </Link>
+            ) : null
+          }
+        />
+      )}
 
-      {/* Hero Banner */}
-      <SpotlightCard as="section" tone="dark" className="hero-banner">
-        <SoundWaves opacity={0.14} />
-        <div className="hero-left">
-          <span className="hero-bot"><BrandMark size={44} /></span>
-          <div className="hero-copy">
-            <h2>AIS AI Voice Bot · โทรเตือนล่วงหน้า {campaign.daysBeforeDue} วันก่อนครบงวด</h2>
-            <p>
-              โชว์เบอร์บริษัท <strong>{campaign.callerId}</strong> · เฉพาะรายที่ยังไม่ชำระ · ไม่รับสายโทรซ้ำอีก{' '}
-              <strong>{campaign.maxRetries} ครั้ง</strong> · กลุ่มทดลอง Pilot พร้อมโทร{' '}
-              <strong>{unpaidPilot.length} ราย</strong>
-            </p>
+      {/* Clean Campaign & Quota Summary */}
+      <section className="card summary-strip" aria-label="สรุปแคมเปญและโควตานาที">
+        <div className="summary-strip-copy">
+          <div>
+            <span className="tag tag-accent">
+              {campaign.pilotMode ? 'โหมดทดลอง Pilot 5–10 ราย' : 'เปิดใช้งานแจ้งเตือนอัตโนมัติ'}
+            </span>
+          </div>
+          <h2>AIS AI Voice Bot · โทรเตือนล่วงหน้า {campaign.daysBeforeDue} วันก่อนครบงวด</h2>
+          <div className="summary-meta-list">
+            <span>
+              Caller ID: <strong className="num">{campaign.callerId}</strong>
+            </span>
+            <span>เฉพาะรายที่ยังไม่ชำระ</span>
+            <span>
+              ไม่รับสายโทรซ้ำ <strong>{campaign.maxRetries} ครั้ง</strong>
+            </span>
+            <span>
+              กลุ่ม Pilot พร้อมโทร <strong className="num">{unpaidPilot.length} ราย</strong>
+            </span>
           </div>
         </div>
-        <div className="usage">
-          <div className="usage-ring">
-            <svg width="78" height="78" viewBox="0 0 78 78">
-              <circle cx="39" cy="39" r="33" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="6" />
+
+        <div className="quota-panel">
+          <div className="usage-ring" aria-hidden="true">
+            <svg width="64" height="64" viewBox="0 0 64 64">
+              <circle cx="32" cy="32" r="27" fill="none" className="usage-ring-track" strokeWidth="5" />
               <circle
-                cx="39"
-                cy="39"
-                r="33"
+                cx="32"
+                cy="32"
+                r="27"
                 fill="none"
-                stroke="#6CC21A"
-                strokeWidth="6"
+                className="usage-ring-fill"
+                strokeWidth="5"
                 strokeDasharray={ringCircumference}
                 strokeDashoffset={ringCircumference * (1 - usagePct / 100)}
                 strokeLinecap="round"
               />
             </svg>
-            <span className="num"><NumberTicker value={usagePct} suffix="%" animateOnMount /></span>
+            <span className="usage-ring-label num">{usagePct}%</span>
           </div>
-          <div className="usage-text">
-            <span className="label">โควตานาทีคงเหลือเดือนนี้</span>
-            <span className="value num">
-              <NumberTicker value={remainingMinutes} animateOnMount /> <small>/ {MONTHLY_MINUTES} นาที</small>
+          <div className="quota-panel-copy">
+            <span className="text-xs text-muted">โควตานาทีคงเหลือเดือนนี้</span>
+            <span className="quota-panel-value num">
+              <NumberTicker value={remainingMinutes} /> <small>/ {MONTHLY_MINUTES} นาที</small>
             </span>
-            <span className="label">รองรับ 40–60 สาย/เดือน</span>
+            <span className="text-xs text-muted">แพ็กเกจ Starter · 40–60 สาย/เดือน</span>
           </div>
         </div>
-      </SpotlightCard>
+      </section>
 
       {/* Stat Cards */}
-      <section className="stat-grid">
-        <SpotlightCard as="article" className="card stat">
-          <div className="stat-top">
-            <span className="stat-label">สายโทรออกทั้งหมด</span>
-            <span className="stat-icon"><PhoneIcon width={18} height={18} /></span>
-          </div>
-          <div className="stat-value"><NumberTicker value={calls.length} animateOnMount /></div>
-          <span className="stat-sub">เฉลี่ย 1–2 นาที/สาย · ภาษาไทย</span>
-        </SpotlightCard>
-        <SpotlightCard as="article" className="card stat">
-          <div className="stat-top">
-            <span className="stat-label">ยืนยันตัวตนสำเร็จ</span>
-            <span className="stat-icon tone-ok"><CheckIcon width={18} height={18} /></span>
-          </div>
-          <div className="stat-value"><NumberTicker value={answeredCount} animateOnMount /></div>
-          <span className="stat-sub">แจ้งเตือนครบงวดเรียบร้อย</span>
-        </SpotlightCard>
-        <SpotlightCard as="article" className="card stat">
-          <div className="stat-top">
-            <span className="stat-label">รอโทรซ้ำครั้งที่ 2</span>
-            <span className="stat-icon tone-warn"><ClockIcon width={18} height={18} /></span>
-          </div>
-          <div className="stat-value"><NumberTicker value={retryCount} animateOnMount /></div>
-          <span className="stat-sub">ไม่รับสายรอบแรก โทรซ้ำได้อีก 1 ครั้ง</span>
-        </SpotlightCard>
-        <SpotlightCard as="article" className="card stat">
-          <div className="stat-top">
-            <span className="stat-label">ส่ง Webhook พลาด</span>
-            <span className="stat-icon tone-fail"><AlertIcon width={18} height={18} /></span>
-          </div>
-          <div className="stat-value"><NumberTicker value={failedCount} animateOnMount /></div>
-          <span className="stat-sub">{failedCount > 0 ? 'กดส่งใหม่ได้ทันทีด้านล่าง' : 'ส่งผลเข้าระบบครบทุกรายการ'}</span>
-        </SpotlightCard>
+      <section className="stat-grid" aria-label="ตัวเลขสรุปการโทร">
+        {loading ? (
+          Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="card stat">
+              <Skeleton width="60%" height={14} />
+              <Skeleton width="40%" height={32} />
+              <Skeleton width="80%" height={12} />
+            </div>
+          ))
+        ) : (
+          <>
+            <article className="card stat">
+              <div className="stat-top">
+                <span className="stat-label">สายโทรออกทั้งหมด</span>
+                <span className="stat-icon">
+                  <PhoneIcon width={16} height={16} />
+                </span>
+              </div>
+              <div className="stat-value">
+                <NumberTicker value={calls.length} />
+              </div>
+              <span className="stat-sub">เฉลี่ย 1–2 นาที/สาย · ภาษาไทย</span>
+            </article>
+
+            <article className="card stat">
+              <div className="stat-top">
+                <span className="stat-label">ยืนยันตัวตนสำเร็จ</span>
+                <span className="stat-icon tone-ok">
+                  <CheckIcon width={16} height={16} />
+                </span>
+              </div>
+              <div className="stat-value">
+                <NumberTicker value={answeredCount} />
+              </div>
+              <span className="stat-sub">แจ้งเตือนครบงวดเรียบร้อย</span>
+            </article>
+
+            <article className="card stat">
+              <div className="stat-top">
+                <span className="stat-label">รอโทรซ้ำครั้งที่ 2</span>
+                <span className="stat-icon tone-warn">
+                  <ClockIcon width={16} height={16} />
+                </span>
+              </div>
+              <div className="stat-value">
+                <NumberTicker value={retryCount} />
+              </div>
+              <span className="stat-sub">ไม่รับสายรอบแรก โทรซ้ำได้อีก 1 ครั้ง</span>
+            </article>
+
+            <article className="card stat">
+              <div className="stat-top">
+                <span className="stat-label">ส่ง Webhook พลาด</span>
+                <span className="stat-icon tone-fail">
+                  <AlertIcon width={16} height={16} />
+                </span>
+              </div>
+              <div className="stat-value">
+                <NumberTicker value={failedCount} />
+              </div>
+              <span className="stat-sub">
+                {failedCount > 0 ? 'กดส่งใหม่ได้ทันทีในรายละเอียดด้านล่าง' : 'ส่งผลเข้าระบบครบทุกรายการ'}
+              </span>
+            </article>
+          </>
+        )}
       </section>
 
       {/* Split View: Call List + Detail */}
-      <section className="split">
+      <section className="split" aria-label="ประวัติและรายละเอียดการโทร">
         <div className="card">
           <div className="card-head">
             <h2>ประวัติการโทรออกล่าสุด</h2>
-            <div className="pills">
+            <div className="pills" role="tablist" aria-label="กรองประวัติการโทร">
               {FILTERS.map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
+                  role="tab"
+                  aria-selected={filter === key}
                   className={'pill' + (filter === key ? ' active' : '')}
                   onClick={() => setFilter(key)}
                 >
                   {label}
+                  <span className="count num">{counts[key]}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          {filteredCalls.length === 0 ? (
-            <div className="empty">ไม่มีรายการสายโทรออกในหมวดนี้</div>
+          {loading ? (
+            <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} height={56} />
+              ))}
+            </div>
+          ) : filteredCalls.length === 0 ? (
+            <EmptyState
+              title="ไม่พบสายโทรออกในหมวดนี้"
+              description={
+                filter !== 'all'
+                  ? 'ลองเปลี่ยนตัวกรองกลับไปดูรายการทั้งหมด หรือจำลองสายโทรออกใหม่'
+                  : 'ยังไม่มีประวัติการโทรออก กดปุ่มจำลองโทรเตือนด้านบนเพื่อดูตัวอย่างการทำงาน'
+              }
+              action={
+                filter !== 'all' ? (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFilter('all')}>
+                    แสดงสายทั้งหมด
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerQuickSim('answered')}>
+                    <PhoneIcon width={16} height={16} /> จำลองสายแรก
+                  </button>
+                )
+              }
+            />
           ) : (
             <ul className="rows">
               {filteredCalls.map((call) => (
@@ -263,18 +389,23 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     className={'call-row' + (activeCall?.id === call.id ? ' active' : '')}
+                    aria-pressed={activeCall?.id === call.id}
                     onClick={() => setSelectedId(call.id)}
                   >
-                    <span className="avatar">{initialOf(call.borrower_name)}</span>
+                    <span className="avatar" aria-hidden="true">
+                      {initialOf(call.borrower_name)}
+                    </span>
                     <span className="call-main">
                       <span className="call-line1">
                         <span className="call-name">{call.borrower_name}</span>
-                        <span className="call-company num">{call.contract_no}</span>
+                        <span className="call-contract num">{call.contract_no}</span>
                       </span>
                       <span className="call-line2">
                         <LoanTypeTag type={call.loan_type} />
-                        <span className="small muted num">{formatMoney(call.amount_due)}</span>
-                        <span className="small muted">· ครั้งที่ {call.attempt}/{call.max_attempts}</span>
+                        <span className="text-xs text-muted num">{formatMoney(call.amount_due)}</span>
+                        <span className="text-xs text-muted num">
+                          · ครั้งที่ {call.attempt}/{call.max_attempts}
+                        </span>
                       </span>
                     </span>
                     <span className="call-side">
@@ -289,54 +420,67 @@ export default function DashboardPage() {
         </div>
 
         {/* Detail Panel */}
-        <aside className="card detail">
-          {!activeCall ? (
-            <div className="empty">เลือกรายการสายโทรออกเพื่อดูรายละเอียด ถอดเสียง และสถานะ Webhook</div>
+        <aside className="card detail" aria-label="รายละเอียดสายโทรออก">
+          {loading ? (
+            <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+              <Skeleton width="55%" height={24} />
+              <Skeleton width="80%" height={14} />
+              <Skeleton height={80} />
+              <Skeleton height={120} />
+            </div>
+          ) : !activeCall ? (
+            <EmptyState
+              title="ยังไม่ได้เลือกรายการสายโทรออก"
+              description="คลิกเลือกรายชื่อผู้กู้จากรายการด้านซ้ายเพื่อดูบทสนทนา สรุปผล AI และสถานะ Webhook"
+            />
           ) : (
             <>
-              <div className="detail-hero">
+              <div className="detail-header">
                 <div className="detail-title">
                   <h2>{activeCall.borrower_name}</h2>
                   <div className="detail-meta">
                     <span className="num">{formatPhone(activeCall.target_phone)}</span>
-                    <span>สัญญา {activeCall.contract_no}</span>
-                    <span>{formatDuration(durationSec(activeCall))}</span>
+                    <span className="num">สัญญา {activeCall.contract_no}</span>
+                    <span className="num">{formatDuration(durationSec(activeCall))}</span>
                   </div>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+                <div className="detail-header-actions">
                   <StageBadge call={activeCall} />
                   {activeCall.external_call_id && (
                     <button
                       type="button"
-                      className="btn btn-outline btn-sm"
+                      className="btn btn-secondary btn-sm"
                       disabled={syncingId === activeCall.id}
                       onClick={() => handleSyncBotnoi(activeCall.id)}
                     >
-                      <RefreshIcon /> {syncingId === activeCall.id ? 'กำลังซิงก์…' : 'ซิงก์ Botnoi'}
+                      {syncingId === activeCall.id ? <Spinner /> : <RefreshIcon />}
+                      {syncingId === activeCall.id ? 'กำลังซิงก์…' : 'ซิงก์ Botnoi'}
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="detail-body">
-                <BlurFadeText as="div" textKey={activeCall.id} className="block" style={{ display: 'flex', gap: 18 }}>
+              <FadeIn contentKey={activeCall.id} className="detail-body">
                 <CallTracker call={activeCall} />
 
-                {activeCall.stage === 'failed' && activeCall.webhook_error && (
-                  <div className="fail-box" role="alert">
-                    <AlertIcon />
-                    <div>
-                      <strong>ส่งผลเข้า Webhook บริษัทไม่สำเร็จ</strong>
-                      <p style={{ marginTop: 4 }}>{activeCall.webhook_error}</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-dark btn-sm"
-                      onClick={() => handleRetryWebhook(activeCall.id)}
-                    >
-                      <RefreshIcon /> ส่ง Webhook ใหม่
-                    </button>
-                  </div>
+                {activeCall.stage === 'failed' && (
+                  <AlertBanner
+                    variant="error"
+                    title="ส่งผลเข้า Webhook บริษัทไม่สำเร็จ"
+                    message={activeCall.webhook_error || 'ระบบปลายทางไม่ตอบสนอง'}
+                    hint="สามารถกดส่งซ้ำได้ทันที หรือตรวจสอบ URL ในหน้าตั้งค่า Webhook"
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={retryingId === activeCall.id}
+                        onClick={() => handleRetryWebhook(activeCall.id)}
+                      >
+                        {retryingId === activeCall.id ? <Spinner /> : <RefreshIcon />}
+                        {retryingId === activeCall.id ? 'กำลังส่ง…' : 'ส่งใหม่'}
+                      </button>
+                    }
+                  />
                 )}
 
                 <div className="field-grid">
@@ -371,45 +515,40 @@ export default function DashboardPage() {
                 </div>
 
                 {activeCall.summary && (
-                  <div className="block">
+                  <div className="detail-section">
                     <span className="section-label">สรุปผลหลังวางสาย (AI Summary)</span>
-                    <div className="summary">{activeCall.summary}</div>
+                    <div className="summary-callout">{activeCall.summary}</div>
                   </div>
                 )}
 
                 {activeCall.recording_url && !activeCall.pdpa_purged && (
-                  <div className="block">
+                  <div className="detail-section">
                     <span className="section-label">ไฟล์เสียงบันทึกสนทนา (จัดเก็บในไทย)</span>
                     <div className="audio-bar">
                       <button
                         type="button"
-                        className="btn btn-dark btn-sm"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => handlePlayAudio(activeCall)}
                       >
-                        <PlayIcon /> {playingId === activeCall.id ? 'หยุดฟัง' : 'ฟังเสียงจำลอง'}
+                        {playingId === activeCall.id ? <StopIcon /> : <PlayIcon />}
+                        {playingId === activeCall.id ? 'หยุดฟัง' : 'ฟังเสียงจำลอง'}
                       </button>
-                      <VoiceWaveform active={playingId === activeCall.id} tone="light" bars={12} />
-                      <span
-                        className="small muted"
-                        style={{
-                          minWidth: 0,
-                          flex: '1 1 120px',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          textAlign: 'right',
-                        }}
-                      >
-                        {activeCall.recording_url.split('/').pop()}
-                      </span>
+                      <div className="audio-meta">
+                        {playingId === activeCall.id && (
+                          <span className="tag tag-accent">
+                            <VolumeIcon width={14} height={14} /> กำลังเล่น
+                          </span>
+                        )}
+                        <span className="truncate">{activeCall.recording_url.split('/').pop()}</span>
+                      </div>
                     </div>
                   </div>
                 )}
 
-                <div className="block">
+                <div className="detail-section">
                   <span className="section-label">ถอดเสียงสนทนาภาษาไทย</span>
                   {activeCall.pdpa_purged ? (
-                    <p className="small muted">ข้อความสนทนาถูกลบออกแล้วตามระยะเวลาจัดเก็บข้อมูล PDPA</p>
+                    <p className="text-sm text-muted">ข้อความสนทนาถูกลบออกแล้วตามระยะเวลาจัดเก็บข้อมูล PDPA</p>
                   ) : activeCall.transcript?.length ? (
                     <div className="transcript">
                       {activeCall.transcript.map((item, idx) => (
@@ -422,11 +561,10 @@ export default function DashboardPage() {
                       ))}
                     </div>
                   ) : (
-                    <p className="small muted">ไม่มีบทสนทนา (สายไม่รับหรือกำลังรอโทรซ้ำ)</p>
+                    <p className="text-sm text-muted">ไม่มีบทสนทนา (สายไม่รับหรือกำลังรอโทรซ้ำ)</p>
                   )}
                 </div>
-                </BlurFadeText>
-              </div>
+              </FadeIn>
             </>
           )}
         </aside>

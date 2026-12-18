@@ -4,13 +4,14 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth.jsx';
-import { Brand, SoundWaves } from '@/components/Brand.jsx';
-import { BlurFadeText, ShimmerButton } from '@/components/MotionUI.jsx';
+import { Brand } from '@/components/Brand.jsx';
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon } from '@/components/Icons.jsx';
+import { AlertBanner, Spinner } from '@/components/ui.jsx';
 
-const SLOGANS = [
-  'แจ้งเตือนก่อนครบงวด\nตรงเวลาทุกราย',
-  'ยืนยันชื่อก่อนแจ้งยอด\nมั่นใจตาม PDPA',
-  'ถอดเสียง สรุปผล\nส่ง Webhook ทันที',
+const HIGHLIGHTS = [
+  'โทรแจ้งเตือนล่วงหน้า 3 วันก่อนครบงวด เฉพาะสัญญาที่ยังไม่ชำระ',
+  'ถามยืนยันชื่อผู้รับสายก่อนแจ้งยอด และวางสายทันทีหากไม่ใช่เจ้าตัวตาม PDPA',
+  'ถอดเสียงสนทนาภาษาไทย สรุปเจตนา และส่งผลเข้า Webhook ระบบบริษัททันที',
 ];
 
 export default function LoginPage() {
@@ -20,100 +21,127 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sloganIndex, setSloganIndex] = useState(0);
 
   useEffect(() => {
     if (ready && user) router.replace('/dashboard');
   }, [ready, user, router]);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setSloganIndex((i) => (i + 1) % SLOGANS.length);
-    }, 3400);
-    return () => window.clearInterval(id);
-  }, []);
-
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
     if (!email.trim() || !password) {
-      setError('กรุณากรอกอีเมลและรหัสผ่าน');
+      setError('กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน');
       return;
     }
     setBusy(true);
     try {
       await signIn(email.trim(), password);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'ไม่สามารถเข้าสู่ระบบได้');
       setBusy(false);
     }
   }
 
   return (
-    <div className="login">
-      <section className="login-hero">
-        <SoundWaves opacity={0.14} />
-        <Link href="/" style={{ textDecoration: 'none' }}>
-          <Brand tone="dark" sub="AIS AI Voice Bot · InnoHome" />
+    <div className="login-page">
+      <a href="#login-form" className="skip-link">
+        ข้ามไปยังฟอร์มเข้าสู่ระบบ
+      </a>
+
+      <section className="login-info" aria-label="ข้อมูลระบบ">
+        <Link href="/" style={{ textDecoration: 'none', alignSelf: 'flex-start' }}>
+          <Brand size={36} sub="AIS AI Voice Bot · InnoHome" />
         </Link>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <span className="lp-badge">สินเชื่อขายฝากและจำนองอสังหาริมทรัพย์</span>
-          <p className="login-headline">
-            <BlurFadeText textKey={sloganIndex}>
-              <em>{SLOGANS[sloganIndex]}</em>
-            </BlurFadeText>
+
+        <div className="login-info-body">
+          <div>
+            <span className="tag tag-accent">สินเชื่อขายฝากและจำนองอสังหาริมทรัพย์</span>
+          </div>
+          <h1>ระบบโทรแจ้งเตือนก่อนครบงวด สำหรับทีมงาน InnoHome</h1>
+          <p className="text-base text-secondary">
+            ควบคุมรายชื่อผู้กู้ กฎการโทรออกอัตโนมัติ การถอดเสียงภาษาไทย และสถานะการส่ง Webhook ได้ครบในคอนโซลเดียว
           </p>
-          <p className="lp-lead" style={{ fontSize: 15.5 }}>
-            คอนโซลควบคุมการโทรออกแจ้งเตือนอัตโนมัติ 3 วันก่อนครบงวด สำหรับทีมงาน บริษัท อินโนเวสเตอร์ จำกัด (InnoHome)
-          </p>
+          <ul className="login-checklist">
+            {HIGHLIGHTS.map((item) => (
+              <li key={item}>
+                <span className="login-check-icon">
+                  <CheckIcon />
+                </span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
         </div>
-        <div style={{ fontSize: 13, color: '#98B0A1' }}>
+
+        <p className="text-xs text-muted">
           จัดเก็บข้อมูลในประเทศไทย (Thailand Region) · ลบไฟล์เสียงอัตโนมัติตามนโยบาย PDPA
-        </div>
+        </p>
       </section>
 
-      <section className="login-panel">
-        <form className="login-form" onSubmit={handleSubmit} noValidate>
-          <Link href="/" className="small muted" style={{ textDecoration: 'none' }}>← กลับหน้าแรก</Link>
-          <div>
-            <h1 style={{ fontFamily: 'var(--display)', fontSize: 28, fontWeight: 600, marginBottom: 4 }}>เข้าสู่ระบบคอนโซล</h1>
-            <p className="small muted">จัดการรายชื่อผู้กู้ สถานะการโทรออก และ Webhook ของ InnoHome</p>
+      <main id="login-form" className="login-panel">
+        <form className="card login-card fade-in" onSubmit={handleSubmit} noValidate>
+          <Link href="/" className="login-back">
+            <ArrowLeftIcon /> กลับหน้าแรก
+          </Link>
+
+          <div className="login-heading">
+            <h2>เข้าสู่ระบบคอนโซล</h2>
+            <p className="text-sm text-muted">
+              จัดการรายชื่อผู้กู้ สถานะการโทรออก และ Webhook ของ InnoHome
+            </p>
           </div>
 
           <label className="input-group">
             อีเมลพนักงาน
             <input
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="chayapha@inno-brand.com"
+              disabled={busy}
             />
           </label>
+
           <label className="input-group">
             รหัสผ่าน
             <input
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
+              placeholder="กรอกรหัสผ่าน"
+              disabled={busy}
             />
           </label>
 
-          {error && <p className="alert alert-err" role="alert">{error}</p>}
+          {error && (
+            <AlertBanner
+              variant="error"
+              message={error}
+              hint="ตรวจสอบอีเมลและรหัสผ่านอีกครั้ง หรือกดปุ่มเข้าสู่โหมดเดโมด้านล่างเพื่อทดลองใช้งานโดยไม่ต้องใช้รหัสผ่าน"
+            />
+          )}
 
-          <button type="submit" className="btn btn-dark btn-block" disabled={busy}>
+          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+            {busy && <Spinner />}
             {busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}
           </button>
 
-          <div className="divider"><span>หรือทดลองใช้งานทันที (ไม่ต้องใช้รหัสผ่าน)</span></div>
-          <ShimmerButton className="btn btn-brand btn-block" onClick={enterDemo}>
-            เข้าสู่โหมดเดโม (บัญชีคุณชญาภา · InnoHome) →
-          </ShimmerButton>
-          <p className="small muted center" style={{ lineHeight: 1.65 }}>
-            โหมดเดโมใช้ชุดข้อมูลตัวอย่างแยกต่างหาก ไม่กระทบฐานข้อมูลจริง — ทดลองดู Dashboard, จำลองโทรออกเสียงภาษาไทย, นำเข้า CSV และทดสอบ Webhook / PDPA ได้ทันที
+          <div className="divider">
+            <span>หรือทดลองใช้งานทันที</span>
+          </div>
+
+          <button type="button" className="btn btn-secondary btn-block" onClick={enterDemo} disabled={busy}>
+            เข้าสู่โหมดเดโม (บัญชีคุณชญาภา · InnoHome)
+            <ArrowRightIcon />
+          </button>
+
+          <p className="text-xs text-muted text-center">
+            โหมดเดโมใช้ชุดข้อมูลตัวอย่างแยกต่างหาก ไม่กระทบฐานข้อมูลจริง สามารถทดลองโทรออกเสียงภาษาไทย นำเข้า CSV และทดสอบ Webhook / PDPA ได้ทันที
           </p>
         </form>
-      </section>
+      </main>
     </div>
   );
 }

@@ -3,8 +3,16 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { GridIcon, KanbanIcon, LogoutIcon, MicIcon, SettingsIcon, UsersIcon } from './Icons.jsx';
-import { Brand, BrandMark, SoundWaves } from './Brand.jsx';
+import {
+  GridIcon,
+  KanbanIcon,
+  LogoutIcon,
+  MicIcon,
+  PanelLeftIcon,
+  SettingsIcon,
+  UsersIcon,
+} from './Icons.jsx';
+import { Brand } from './Brand.jsx';
 import { displayName, useAuth } from '@/lib/auth.jsx';
 import { useData } from '@/lib/store.jsx';
 import { MONTHLY_MINUTES, monthMinutesUsed } from '@/lib/format.js';
@@ -56,11 +64,10 @@ export default function Sidebar() {
   }
 
   return (
-    <nav className={'sidebar' + (isCollapsed ? ' collapsed' : '')} aria-label="เมนูหลัก">
-      <SoundWaves opacity={0.09} />
-      <div className="brand-row">
-        <Link href="/" className="brand-link" aria-label="หน้าแรก InnoHome Voice" style={{ textDecoration: 'none' }}>
-          <Brand tone="dark" sub="AIS AI Voice Bot" />
+    <aside className={'sidebar' + (isCollapsed ? ' collapsed' : '')} aria-label="แถบนำทางหลัก">
+      <div className="sidebar-brand-row">
+        <Link href="/" aria-label="กลับหน้าแรก InnoHome Voice" style={{ textDecoration: 'none', minWidth: 0 }}>
+          <Brand size={34} sub="AIS AI Voice Bot" />
         </Link>
         <button
           type="button"
@@ -70,15 +77,12 @@ export default function Sidebar() {
           aria-expanded={!isCollapsed}
           title={isCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m14.5 5-7 7 7 7" />
-            <path d="M20 5v14" opacity=".55" />
-          </svg>
+          <PanelLeftIcon />
         </button>
       </div>
 
-      <div>
-        <p className="nav-label">เมนูจัดการ</p>
+      <nav className="nav-section" aria-label="เมนูหลัก">
+        <p className="nav-section-label">เมนูจัดการ</p>
         <div className="nav-list">
           {APP_LINKS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
@@ -96,7 +100,7 @@ export default function Sidebar() {
                 <span className="nav-link-label">{label}</span>
                 {badge > 0 && (
                   <span
-                    className={'nav-badge' + (alert ? ' alert' : '')}
+                    className={'nav-badge num' + (alert ? ' alert' : '')}
                     aria-label={`${badge} รายการ`}
                   >
                     {badge}
@@ -106,40 +110,53 @@ export default function Sidebar() {
             );
           })}
         </div>
-      </div>
+      </nav>
 
-      <div className="bot-card">
-        <div className="bot-card-head">
-          <span className="bot-avatar"><BrandMark size={36} /></span>
-          <div>
-            <div className="bot-card-title">AIS Voice Bot</div>
-            <span className="live">{campaign?.pilotMode ? 'โหมดทดลอง Pilot 5–10 ราย' : 'พร้อมโทรออกอัตโนมัติ'}</span>
-          </div>
+      <div className="sidebar-quota">
+        <div className="sidebar-quota-head">
+          <span className="sidebar-quota-title">AIS Voice Bot</span>
+          <span className="status-pill">{campaign?.pilotMode ? 'Pilot' : 'พร้อมทำงาน'}</span>
         </div>
-        <span className="bot-card-sub">Caller ID: {campaign?.callerId || '02-114-8899'} · ไทย</span>
-        <div className="bot-usage">
-          <div className="bot-usage-row">
-            <span>นาทีคงเหลือเดือนนี้</span>
-            <strong className="num">{remainingMinutes.toLocaleString('th-TH')} / {minuteLimit.toLocaleString('th-TH')}</strong>
-          </div>
-          <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={minuteLimit} aria-valuenow={usedMinutes}>
-            <span className="progress-fill" style={{ width: `${usagePercent}%` }} />
-          </div>
-          <span className="bot-usage-note">ใช้ไปแล้ว {usedMinutes} นาที · แพ็กเกจ Starter</span>
+        <div className="text-xs text-muted">
+          Caller ID: <span className="num">{campaign?.callerId || '02-114-8899'}</span>
         </div>
-        {isDemoSession && <span className="demo-badge">โหมดข้อมูลตัวอย่าง</span>}
+        <div className="quota-row">
+          <span>คงเหลือเดือนนี้</span>
+          <strong className="num font-semibold">
+            {remainingMinutes.toLocaleString('th-TH')} / {minuteLimit.toLocaleString('th-TH')} นาที
+          </strong>
+        </div>
+        <div
+          className="progress-track"
+          role="progressbar"
+          aria-label="การใช้งานนาทีโทรออกประจำเดือน"
+          aria-valuemin={0}
+          aria-valuemax={minuteLimit}
+          aria-valuenow={usedMinutes}
+        >
+          <span className="progress-fill" style={{ width: `${usagePercent}%` }} />
+        </div>
+        {isDemoSession && <span className="tag tag-accent">โหมดข้อมูลตัวอย่าง</span>}
       </div>
 
       <div className="user-box">
-        <span className="avatar avatar-dark" aria-hidden="true">{displayName(user).charAt(0).toUpperCase()}</span>
+        <span className="avatar" aria-hidden="true">
+          {displayName(user).charAt(0).toUpperCase()}
+        </span>
         <span className="user-text">
           <span className="user-name">{displayName(user)}</span>
           <span className="user-email">{user?.email}</span>
         </span>
-        <button type="button" className="logout-btn" onClick={logout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
-          <LogoutIcon />
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon-sm"
+          onClick={logout}
+          aria-label="ออกจากระบบ"
+          title="ออกจากระบบ"
+        >
+          <LogoutIcon width={16} height={16} />
         </button>
       </div>
-    </nav>
+    </aside>
   );
 }

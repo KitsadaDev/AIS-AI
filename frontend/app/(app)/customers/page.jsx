@@ -1,11 +1,26 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useData } from '@/lib/store.jsx';
 import { useAuth } from '@/lib/auth.jsx';
-import { PhoneIcon, SearchIcon, UploadIcon } from '@/components/Icons.jsx';
-import { LoanTypeTag } from '@/components/ui.jsx';
+import {
+  DownloadIcon,
+  PhoneIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+  UploadIcon,
+  XIcon,
+} from '@/components/Icons.jsx';
+import {
+  AlertBanner,
+  EmptyState,
+  LoanTypeTag,
+  Skeleton,
+  Spinner,
+} from '@/components/ui.jsx';
 import { buildBorrowersTemplateCsv, parseBorrowersCsv } from '@/lib/csv.js';
 import { bangkokDateString, daysUntilDue, formatDate, formatMoney } from '@/lib/format.js';
 import { formatPhone, normalizePhone } from '@/lib/phone.js';
@@ -29,22 +44,36 @@ export default function BorrowersPage() {
   const router = useRouter();
   const fileRef = useRef(null);
   const { isDemoSession } = useAuth();
-  const { borrowers, campaign, botnoi, upsertBorrowers, deleteBorrower, simulateOutboundCall, placeBotnoiCall } = useData();
+  const {
+    borrowers,
+    campaign,
+    botnoi,
+    loading,
+    upsertBorrowers,
+    deleteBorrower,
+    simulateOutboundCall,
+    placeBotnoiCall,
+  } = useData();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(createEmptyForm);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [callingId, setCallingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const [dragging, setDragging] = useState(false);
   const [message, setMessage] = useState('');
-  const [errMsg, setErrMsg] = useState('');
+  const [errState, setErrState] = useState(null);
 
   useEffect(() => {
     if (!modalOpen) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setModalOpen(false);
+      if (e.key === 'Escape' && !saving) setModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen]);
+  }, [modalOpen, saving]);
 
   const eligible3Days = useMemo(
     () =>
@@ -76,6 +105,12 @@ export default function BorrowersPage() {
     });
   }, [borrowers, tab, query, campaign.daysBeforeDue]);
 
+  function openAddModal() {
+    setForm(createEmptyForm());
+    setFormError('');
+    setModalOpen(true);
+  }
+
   function downloadTemplate() {
     const csv = buildBorrowersTemplateCsv();
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -89,7 +124,7 @@ export default function BorrowersPage() {
 
   async function handleCsvFile(file) {
     if (!file) return;
-    setErrMsg('');
+    setErrState(null);
     setMessage('');
     try {
       const text = await file.text();
@@ -98,26 +133,35 @@ export default function BorrowersPage() {
         await upsertBorrowers(rows);
         setMessage(`นำเข้ารายชื่อผู้กู้สำเร็จ ${rows.length} รายการ`);
       }
-      if (errors.length) setErrMsg(errors.join(' · '));
+      if (errors.length) {
+        setErrState({
+          message: errors.join(' · '),
+          hint: 'ดาวน์โหลดไฟล์ CSV Template ด้านบนเพื่อตรวจสอบชื่อคอลัมน์และรูปแบบวันที่ (YYYY-MM-DD)',
+        });
+      }
     } catch (err) {
-      setErrMsg(err.message || 'นำเข้าไฟล์ CSV ไม่สำเร็จ');
+      setErrState({
+        message: err.message || 'นำเข้าไฟล์ CSV ไม่สำเร็จ',
+        hint: 'ตรวจสอบว่าไฟล์เข้ารหัสแบบ UTF-8 และมีคอลัมน์ตาม CSV Template',
+      });
     }
   }
 
   async function handleSaveForm(e) {
     e.preventDefault();
-    setErrMsg('');
+    setFormError('');
     setMessage('');
     const phone = normalizePhone(form.phone);
     const amountDue = Number(form.amount_due || 0);
     if (!form.contract_no.trim() || !form.name.trim() || !phone || !form.due_date) {
-      setErrMsg('กรุณากรอกเลขที่สัญญา ชื่อผู้กู้ เบอร์มือถือไทย และวันครบกำหนดให้ครบ');
+      setFormError('กรุณากรอกเลขที่สัญญา ชื่อผู้กู้ เบอร์มือถือไทย (เช่น 081-234-5678) และวันครบกำหนดให้ครบ');
       return;
     }
     if (!Number.isFinite(amountDue) || amountDue < 0) {
-      setErrMsg('ยอดชำระต้องเป็นตัวเลขที่ไม่ติดลบ');
+      setFormError('ยอดชำระต้องเป็นตัวเลขที่ไม่ติดลบ');
       return;
     }
+    setSaving(true);
     try {
       await upsertBorrowers([
         {
@@ -132,43 +176,65 @@ export default function BorrowersPage() {
       setForm(createEmptyForm());
       setMessage('บันทึกข้อมูลผู้กู้เรียบร้อยแล้ว');
     } catch (err) {
-      setErrMsg(err.message || 'บันทึกข้อมูลผู้กู้ไม่สำเร็จ');
+      setFormError(err.message || 'บันทึกข้อมูลผู้กู้ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSaving(false);
     }
   }
 
   async function togglePaid(b) {
-    setErrMsg('');
+    setErrState(null);
     try {
       await upsertBorrowers([
         { ...b, payment_status: b.payment_status === 'paid' ? 'unpaid' : 'paid' },
       ]);
     } catch (err) {
-      setErrMsg(err.message || 'เปลี่ยนสถานะการชำระไม่สำเร็จ');
+      setErrState({
+        message: err.message || 'เปลี่ยนสถานะการชำระไม่สำเร็จ',
+        hint: 'ตรวจสอบการเชื่อมต่อแล้วลองคลิกสลับสถานะอีกครั้ง',
+      });
     }
   }
 
   async function handleDelete(id) {
-    setErrMsg('');
+    setErrState(null);
+    setDeletingId(id);
     try {
       await deleteBorrower(id);
+      setMessage('ลบรายชื่อผู้กู้ออกจากรายการแล้ว');
     } catch (err) {
-      setErrMsg(err.message || 'ลบรายชื่อผู้กู้ไม่สำเร็จ');
+      setErrState({
+        message: err.message || 'ลบรายชื่อผู้กู้ไม่สำเร็จ',
+        hint: 'ลองรีเฟรชหน้าแล้วดำเนินการใหม่อีกครั้ง',
+      });
+    } finally {
+      setDeletingId(null);
     }
   }
 
   async function handleCallNow(b) {
-    setErrMsg('');
+    setErrState(null);
     if (b.payment_status === 'paid') {
-      setErrMsg('สัญญานี้ชำระแล้ว ระบบจะข้ามการโทรแจ้งเตือนอัตโนมัติ');
+      setErrState({
+        message: 'สัญญานี้ชำระแล้ว ระบบจะข้ามการโทรแจ้งเตือนอัตโนมัติ',
+        hint: 'หากต้องการทดสอบโทร กรุณาคลิกเปลี่ยนสถานะเป็น "ยังไม่ชำระ" ก่อน',
+      });
       return;
     }
     if (!isDemoSession && botnoi?.agentId) {
+      setCallingId(b.id);
       try {
         await placeBotnoiCall(b);
         router.push('/dashboard');
         return;
       } catch (err) {
-        setErrMsg(err.message || 'ไม่สามารถสั่งโทรออกผ่าน Botnoi ได้');
+        setErrState({
+          message: err.message || 'ไม่สามารถสั่งโทรออกผ่าน Botnoi ได้',
+          hint: 'ตรวจสอบ Agent ID และสถานะการเชื่อมต่อ Botnoi ในหน้าตั้งค่า Webhook & PDPA',
+          linkHref: '/settings',
+          linkLabel: 'ไปหน้าตั้งค่า Botnoi',
+        });
+        setCallingId(null);
         return;
       }
     }
@@ -176,73 +242,124 @@ export default function BorrowersPage() {
     router.push('/dashboard');
   }
 
+  function handleDrop(e) {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleCsvFile(file);
+  }
+
   return (
-    <main className="main">
+    <main id="main-content" className="main">
       <header className="page-header">
         <div className="page-title">
           <span className="eyebrow">พอร์ตสินเชื่อขายฝาก & จำนองอสังหาริมทรัพย์</span>
           <h1>รายชื่อผู้กู้ & กำหนดชำระค่างวด</h1>
         </div>
         <div className="actions">
-          <button type="button" className="btn btn-outline btn-sm" onClick={downloadTemplate}>
-            ดาวน์โหลด CSV Template
+          <button type="button" className="btn btn-secondary btn-sm" onClick={downloadTemplate}>
+            <DownloadIcon /> ดาวน์โหลด CSV Template
           </button>
-          <button
-            type="button"
-            className="btn btn-brand btn-sm"
-            onClick={() => {
-              setForm(createEmptyForm());
-              setModalOpen(true);
-            }}
-          >
-            + เพิ่มผู้กู้ใหม่
+          <button type="button" className="btn btn-primary btn-sm" onClick={openAddModal}>
+            <PlusIcon /> เพิ่มผู้กู้ใหม่
           </button>
         </div>
       </header>
 
-      {message && <div className="alert" role="status">{message}</div>}
-      {errMsg && <div className="alert alert-err" role="alert">{errMsg}</div>}
+      {message && <AlertBanner variant="success" message={message} onDismiss={() => setMessage('')} />}
+      {errState && (
+        <AlertBanner
+          variant="error"
+          message={errState.message}
+          hint={errState.hint}
+          onDismiss={() => setErrState(null)}
+          action={
+            errState.linkHref ? (
+              <Link href={errState.linkHref} className="btn btn-secondary btn-sm">
+                {errState.linkLabel}
+              </Link>
+            ) : null
+          }
+        />
+      )}
 
       {/* CSV Upload Zone */}
-      <section className="dropzone">
-        <span className="drop-icon"><UploadIcon /></span>
-        <div style={{ flex: '1 1 260px' }}>
-          <strong>นำเข้ารายชื่อผู้กู้จากระบบสินเชื่อด้วยไฟล์ CSV</strong>
-          <p className="small muted" style={{ marginTop: 2 }}>
-            รองรับคอลัมน์ contract_no, name, phone, loan_type (ขายฝาก/จำนอง), amount_due, due_date, payment_status และ is_pilot (กลุ่มทดลอง 5–10 ราย)
+      <section
+        className="dropzone"
+        style={dragging ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        aria-label="นำเข้าไฟล์ CSV รายชื่อผู้กู้"
+      >
+        <span className="drop-icon">
+          <UploadIcon />
+        </span>
+        <div className="drop-copy">
+          <strong className="text-sm font-semibold">นำเข้ารายชื่อผู้กู้ด้วยไฟล์ CSV (ลากวางหรือเลือกไฟล์)</strong>
+          <p className="text-xs text-muted">
+            รองรับคอลัมน์ contract_no, name, phone, loan_type (ขายฝาก/จำนอง), amount_due, due_date, payment_status และ is_pilot
           </p>
         </div>
         <input
           ref={fileRef}
           type="file"
           accept=".csv,text/csv"
-          style={{ display: 'none' }}
+          className="sr-only"
           onChange={(e) => {
             handleCsvFile(e.target.files?.[0]);
             e.target.value = '';
           }}
         />
-        <button type="button" className="btn btn-outline btn-sm" onClick={() => fileRef.current?.click()}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => fileRef.current?.click()}>
           เลือกไฟล์ CSV
         </button>
       </section>
 
       <section className="card">
         <div className="toolbar">
-          <div className="pills">
-            <button type="button" className={'pill' + (tab === 'all' ? ' active' : '')} onClick={() => setTab('all')}>
-              ทั้งหมด <span className="count">{borrowers.length}</span>
+          <div className="pills" role="tablist" aria-label="กรองรายชื่อผู้กู้">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'all'}
+              className={'pill' + (tab === 'all' ? ' active' : '')}
+              onClick={() => setTab('all')}
+            >
+              ทั้งหมด <span className="count num">{borrowers.length}</span>
             </button>
-            <button type="button" className={'pill' + (tab === 'eligible' ? ' active' : '')} onClick={() => setTab('eligible')}>
-              ครบงวดใน {campaign.daysBeforeDue} วัน (ยังไม่ชำระ) <span className="count">{eligible3Days.length}</span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'eligible'}
+              className={'pill' + (tab === 'eligible' ? ' active' : '')}
+              onClick={() => setTab('eligible')}
+            >
+              ครบงวดใน {campaign.daysBeforeDue} วัน <span className="count num">{eligible3Days.length}</span>
             </button>
-            <button type="button" className={'pill' + (tab === 'pilot' ? ' active' : '')} onClick={() => setTab('pilot')}>
-              กลุ่มทดลอง Pilot <span className="count">{borrowers.filter((b) => b.is_pilot).length}</span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'pilot'}
+              className={'pill' + (tab === 'pilot' ? ' active' : '')}
+              onClick={() => setTab('pilot')}
+            >
+              กลุ่ม Pilot <span className="count num">{borrowers.filter((b) => b.is_pilot).length}</span>
             </button>
-            <button type="button" className={'pill' + (tab === 'paid' ? ' active' : '')} onClick={() => setTab('paid')}>
-              ชำระแล้ว <span className="count">{borrowers.filter((b) => b.payment_status === 'paid').length}</span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'paid'}
+              className={'pill' + (tab === 'paid' ? ' active' : '')}
+              onClick={() => setTab('paid')}
+            >
+              ชำระแล้ว <span className="count num">{borrowers.filter((b) => b.payment_status === 'paid').length}</span>
             </button>
           </div>
+
           <div className="search">
             <SearchIcon />
             <input
@@ -250,92 +367,146 @@ export default function BorrowersPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="ค้นหาชื่อผู้กู้ สัญญา หรือทรัพย์สิน…"
+              aria-label="ค้นหารายชื่อผู้กู้"
             />
+            {query && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                style={{ width: 28, minWidth: 28, height: 28 }}
+                onClick={() => setQuery('')}
+                aria-label="ล้างคำค้นหา"
+              >
+                <XIcon width={14} height={14} />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="scroll-x">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>ผู้กู้ / เลขที่สัญญา</th>
-                <th>เบอร์มือถือ</th>
-                <th>ประเภทสินเชื่อ</th>
-                <th>ยอดชำระ</th>
-                <th>วันครบกำหนด</th>
-                <th>สถานะชำระ</th>
-                <th style={{ textAlign: 'right' }}>จัดการ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="empty">
-                    ไม่พบรายชื่อผู้กู้ที่ตรงกับคำค้นหาหรือเงื่อนไขที่เลือก
-                  </td>
-                </tr>
+        {loading ? (
+          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} height={48} />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title="ไม่พบรายชื่อผู้กู้ที่ตรงกับเงื่อนไข"
+            description={
+              query || tab !== 'all'
+                ? 'ลองล้างคำค้นหาหรือสลับกลับไปดูรายชื่อทั้งหมด'
+                : 'ยังไม่มีรายชื่อผู้กู้ในระบบ กดเพิ่มผู้กู้ใหม่หรือนำเข้าจากไฟล์ CSV ได้ทันที'
+            }
+            action={
+              query || tab !== 'all' ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setQuery('');
+                    setTab('all');
+                  }}
+                >
+                  ล้างตัวกรองทั้งหมด
+                </button>
               ) : (
-                filtered.map((b) => {
+                <button type="button" className="btn btn-secondary btn-sm" onClick={openAddModal}>
+                  <PlusIcon /> เพิ่มผู้กู้รายแรก
+                </button>
+              )
+            }
+          />
+        ) : (
+          <div className="scroll-x">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ผู้กู้ / เลขที่สัญญา</th>
+                  <th>เบอร์มือถือ</th>
+                  <th>ประเภทสินเชื่อ</th>
+                  <th>ยอดชำระ</th>
+                  <th>วันครบกำหนด</th>
+                  <th>สถานะชำระ</th>
+                  <th className="table-col-right">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((b) => {
                   const diff = daysUntilDue(b.due_date);
+                  const isPaid = b.payment_status === 'paid';
                   return (
                     <tr key={b.id}>
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                          <strong>{b.name}</strong>
-                          <span className="small muted num">
+                        <div className="table-cell-stack">
+                          <span className="font-semibold">{b.name}</span>
+                          <span className="text-xs text-muted num">
                             {b.contract_no} {b.property_ref ? `· ${b.property_ref}` : ''}
                           </span>
-                          {b.is_pilot && <span className="tag tag-pilot" style={{ alignSelf: 'flex-start' }}>กลุ่มทดลอง Pilot</span>}
+                          {b.is_pilot && (
+                            <span className="tag tag-accent" style={{ alignSelf: 'flex-start' }}>
+                              กลุ่มทดลอง Pilot
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="num">{formatPhone(b.phone)}</td>
-                      <td><LoanTypeTag type={b.loan_type} /></td>
-                      <td className="num strong">{formatMoney(b.amount_due)}</td>
+                      <td>
+                        <LoanTypeTag type={b.loan_type} />
+                      </td>
+                      <td className="num font-semibold">{formatMoney(b.amount_due)}</td>
                       <td>
                         <div className="num">{formatDate(b.due_date)}</div>
                         {diff !== null && (
-                          <span className="small muted">
-                            {diff === 0 ? 'ครบกำหนดวันนี้' : diff > 0 ? `อีก ${diff} วัน` : `เกินกำหนด ${Math.abs(diff)} วัน`}
+                          <span className="text-xs text-muted">
+                            {diff === 0
+                              ? 'ครบกำหนดวันนี้'
+                              : diff > 0
+                                ? `อีก ${diff} วัน`
+                                : `เกินกำหนด ${Math.abs(diff)} วัน`}
                           </span>
                         )}
                       </td>
                       <td>
                         <button
                           type="button"
-                          className={`tag ${b.payment_status === 'paid' ? 'tag-paid' : 'tag-unpaid'}`}
-                          style={{ border: 'none', cursor: 'pointer' }}
+                          className={`tag tag-btn ${isPaid ? 'tag-paid' : 'tag-unpaid'}`}
                           onClick={() => togglePaid(b)}
+                          aria-label={`เปลี่ยนสถานะชำระของ ${b.name} (ปัจจุบัน: ${isPaid ? 'ชำระแล้ว' : 'ยังไม่ชำระ'})`}
                           title="คลิกเพื่อสลับสถานะชำระแล้ว/ยังไม่ชำระ"
                         >
-                          {b.payment_status === 'paid' ? 'ชำระแล้ว (ข้ามการโทร)' : 'ยังไม่ชำระ'}
+                          {isPaid ? 'ชำระแล้ว (ข้ามโทร)' : 'ยังไม่ชำระ'}
                         </button>
                       </td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <td className="table-col-right" style={{ whiteSpace: 'nowrap' }}>
+                        <div className="table-actions">
                           <button
                             type="button"
-                            className="btn btn-dark btn-sm"
-                            disabled={b.payment_status === 'paid'}
+                            className="btn btn-secondary btn-sm"
+                            disabled={isPaid || callingId === b.id}
                             onClick={() => handleCallNow(b)}
                           >
-                            <PhoneIcon width={14} height={14} /> โทรเตือน
+                            {callingId === b.id ? <Spinner /> : <PhoneIcon width={14} height={14} />}
+                            {callingId === b.id ? 'กำลังโทร…' : 'โทรเตือน'}
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline btn-sm"
+                            className="btn btn-ghost-danger btn-icon-sm"
+                            disabled={deletingId === b.id}
                             onClick={() => handleDelete(b.id)}
+                            aria-label={`ลบรายชื่อ ${b.name}`}
+                            title="ลบรายชื่อผู้กู้"
                           >
-                            ลบ
+                            {deletingId === b.id ? <Spinner /> : <TrashIcon />}
                           </button>
                         </div>
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {modalOpen && (
@@ -345,58 +516,129 @@ export default function BorrowersPage() {
           aria-modal="true"
           aria-labelledby="add-borrower-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setModalOpen(false);
+            if (e.target === e.currentTarget && !saving) setModalOpen(false);
           }}
         >
-          <form className="card modal" onSubmit={handleSaveForm}>
-            <h2 id="add-borrower-title">เพิ่มรายชื่อผู้กู้ & สัญญา</h2>
+          <form className="card modal fade-in" onSubmit={handleSaveForm} noValidate>
+            <div className="modal-header">
+              <h2 id="add-borrower-title">เพิ่มรายชื่อผู้กู้ & สัญญา</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+                aria-label="ปิดหน้าต่าง"
+              >
+                <XIcon />
+              </button>
+            </div>
+
+            {formError && <AlertBanner variant="error" message={formError} />}
+
             <div className="row-2">
               <label className="input-group">
                 เลขที่สัญญา *
-                <input value={form.contract_no} onChange={(e) => setForm({ ...form, contract_no: e.target.value })} placeholder="IH-2569-0190" required />
+                <input
+                  value={form.contract_no}
+                  onChange={(e) => setForm({ ...form, contract_no: e.target.value })}
+                  placeholder="IH-2569-0190"
+                  required
+                  disabled={saving}
+                />
               </label>
               <label className="input-group">
                 ประเภทสินเชื่อ
-                <select value={form.loan_type} onChange={(e) => setForm({ ...form, loan_type: e.target.value })}>
+                <select
+                  value={form.loan_type}
+                  onChange={(e) => setForm({ ...form, loan_type: e.target.value })}
+                  disabled={saving}
+                >
                   <option value="ขายฝาก">สินเชื่อขายฝาก</option>
                   <option value="จำนอง">สินเชื่อจำนอง</option>
                 </select>
               </label>
             </div>
+
             <div className="row-2">
               <label className="input-group">
                 ชื่อ-นามสกุลผู้กู้ *
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="คุณสมชาย ใจดี" required />
+                <input
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="คุณสมชาย ใจดี"
+                  required
+                  disabled={saving}
+                />
               </label>
               <label className="input-group">
                 เบอร์มือถือไทย *
-                <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="081-234-5678" required />
+                <input
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="081-234-5678"
+                  required
+                  disabled={saving}
+                />
               </label>
             </div>
+
             <div className="row-2">
               <label className="input-group">
                 ยอดชำระ (บาท) *
-                <input type="number" value={form.amount_due} onChange={(e) => setForm({ ...form, amount_due: e.target.value })} placeholder="25000" required />
+                <input
+                  type="number"
+                  min={0}
+                  value={form.amount_due}
+                  onChange={(e) => setForm({ ...form, amount_due: e.target.value })}
+                  placeholder="25000"
+                  required
+                  disabled={saving}
+                />
               </label>
               <label className="input-group">
                 วันครบกำหนดชำระ *
-                <input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} required />
+                <input
+                  type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                  required
+                  disabled={saving}
+                />
               </label>
             </div>
+
             <label className="input-group">
-              ทรัพย์สินอ้างอิง (ใช้ภายใน ไม่เปิดเผยในสายหากยังไม่ยืนยันตัวตน)
-              <input value={form.property_ref} onChange={(e) => setForm({ ...form, property_ref: e.target.value })} placeholder="บ้านเดี่ยว รามอินทรา / คอนโด สุขุมวิท" />
+              <span>ทรัพย์สินอ้างอิง</span>
+              <span className="input-hint">ใช้ภายในเท่านั้น บอทจะไม่เปิดเผยข้อมูลหากยังไม่ยืนยันตัวตน</span>
+              <input
+                value={form.property_ref}
+                onChange={(e) => setForm({ ...form, property_ref: e.target.value })}
+                placeholder="บ้านเดี่ยว รามอินทรา / คอนโด สุขุมวิท"
+                disabled={saving}
+              />
             </label>
+
             <label className="switch-row">
               <span>จัดอยู่ในกลุ่มทดลอง (Pilot 5–10 ราย)</span>
               <span className="switch">
-                <input type="checkbox" checked={form.is_pilot} onChange={(e) => setForm({ ...form, is_pilot: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  checked={form.is_pilot}
+                  onChange={(e) => setForm({ ...form, is_pilot: e.target.checked })}
+                  disabled={saving}
+                />
                 <span />
               </span>
             </label>
+
             <div className="modal-actions">
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setModalOpen(false)}>ยกเลิก</button>
-              <button type="submit" className="btn btn-brand btn-sm">บันทึกข้อมูล</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setModalOpen(false)} disabled={saving}>
+                ยกเลิก
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                {saving && <Spinner />}
+                {saving ? 'กำลังบันทึก…' : 'บันทึกข้อมูล'}
+              </button>
             </div>
           </form>
         </div>

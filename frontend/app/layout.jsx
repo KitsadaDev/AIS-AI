@@ -4,14 +4,14 @@ import Providers from './providers.jsx';
 
 const notoSansThai = Noto_Sans_Thai({
   subsets: ['thai', 'latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['400', '500', '600'],
   variable: '--font-sans',
   display: 'swap',
 });
 
 const prompt = Prompt({
   subsets: ['thai', 'latin'],
-  weight: ['500', '600', '700'],
+  weight: ['400', '500', '600'],
   variable: '--font-display',
   display: 'swap',
 });
