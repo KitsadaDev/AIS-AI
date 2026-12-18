@@ -13,7 +13,7 @@ function WorkspaceGlobalBanner() {
   const { error, reload } = useData();
   if (!error) return null;
   return (
-    <div style={{ width: '100%', maxWidth: 'var(--app-max)', margin: '0 auto', padding: 'var(--space-4) var(--space-6) 0' }}>
+    <div className="workspace-banner-wrap">
       <AlertBanner
         variant="error"
         title="โหลดข้อมูลจากระบบไม่สำเร็จ"
