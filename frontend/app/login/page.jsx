@@ -80,6 +80,10 @@ export default function LoginPage() {
 
       <main id="login-form" className="login-panel">
         <form className="card login-card fade-in" onSubmit={handleSubmit} noValidate>
+          <div className="login-mobile-brand">
+            <Brand size={32} sub="AIS AI Voice Bot · InnoHome" />
+          </div>
+
           <Link href="/" className="login-back">
             <ArrowLeftIcon /> กลับหน้าแรก
           </Link>
@@ -133,7 +137,7 @@ export default function LoginPage() {
           </div>
 
           <button type="button" className="btn btn-secondary btn-block" onClick={enterDemo} disabled={busy}>
-            เข้าสู่โหมดเดโม (บัญชีคุณชญาภา · InnoHome)
+            เข้าสู่โหมดเดโม (บัญชีคุณชญาภา)
             <ArrowRightIcon />
           </button>
 

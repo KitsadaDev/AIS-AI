@@ -41,10 +41,10 @@ import {
 
 const FILTERS = [
   ['all', 'ทั้งหมด'],
-  ['answered', 'รับสาย & ยืนยันตัวตน'],
-  ['retry', 'รอโทรซ้ำครั้งที่ 2'],
-  ['wrong_person', 'ไม่ใช่เจ้าตัว (PDPA)'],
-  ['failed', 'ส่ง Webhook พลาด'],
+  ['answered', 'ยืนยันตัวตนแล้ว'],
+  ['retry', 'รอโทรซ้ำ'],
+  ['wrong_person', 'ไม่ใช่เจ้าตัว'],
+  ['failed', 'Webhook พลาด'],
 ];
 
 export default function DashboardPage() {

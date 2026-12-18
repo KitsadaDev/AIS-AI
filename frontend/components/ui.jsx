@@ -90,10 +90,11 @@ export function EmptyState({ icon, title, description, action, compact = false }
   );
 }
 
-export function AlertBanner({ variant = 'success', title, message, hint, action, onDismiss }) {
+export function AlertBanner({ variant = 'success', title, message, hint, action, onDismiss, stacked = false }) {
   if (!title && !message) return null;
   const isError = variant === 'error';
-  const cls = variant === 'error' ? 'alert alert-error' : variant === 'warn' ? 'alert alert-warn' : variant === 'info' ? 'alert alert-info' : 'alert';
+  const baseCls = variant === 'error' ? 'alert alert-error' : variant === 'warn' ? 'alert alert-warn' : variant === 'info' ? 'alert alert-info' : 'alert';
+  const cls = stacked ? `${baseCls} alert-stacked` : baseCls;
 
   return (
     <div className={cls} role={isError ? 'alert' : 'status'}>

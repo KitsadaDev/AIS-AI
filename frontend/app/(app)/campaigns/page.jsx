@@ -264,7 +264,7 @@ export default function CampaignsPage() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => previewVoice('greeting', form.scripts.greeting)}
+                  onClick={() => previewVoice('greeting', form.scripts?.greeting)}
                 >
                   {speakingKey === 'greeting' ? <StopIcon /> : <PlayIcon />}
                   {speakingKey === 'greeting' ? 'หยุด' : 'ฟังเสียง'}
@@ -273,8 +273,8 @@ export default function CampaignsPage() {
               <textarea
                 id="script-greeting"
                 rows={2}
-                value={form.scripts.greeting}
-                onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, greeting: e.target.value } })}
+                value={form.scripts?.greeting || ''}
+                onChange={(e) => setForm({ ...form, scripts: { ...(form.scripts || {}), greeting: e.target.value } })}
                 disabled={saving}
               />
             </div>
@@ -285,7 +285,7 @@ export default function CampaignsPage() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => previewVoice('wrong', form.scripts.wrongPersonHangup)}
+                  onClick={() => previewVoice('wrong', form.scripts?.wrongPersonHangup)}
                 >
                   {speakingKey === 'wrong' ? <StopIcon /> : <PlayIcon />}
                   {speakingKey === 'wrong' ? 'หยุด' : 'ฟังเสียง'}
@@ -294,8 +294,8 @@ export default function CampaignsPage() {
               <textarea
                 id="script-wrong"
                 rows={2}
-                value={form.scripts.wrongPersonHangup}
-                onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, wrongPersonHangup: e.target.value } })}
+                value={form.scripts?.wrongPersonHangup || ''}
+                onChange={(e) => setForm({ ...form, scripts: { ...(form.scripts || {}), wrongPersonHangup: e.target.value } })}
                 disabled={saving}
               />
             </div>
@@ -306,7 +306,7 @@ export default function CampaignsPage() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => previewVoice('body', form.scripts.reminderBody)}
+                  onClick={() => previewVoice('body', form.scripts?.reminderBody)}
                 >
                   {speakingKey === 'body' ? <StopIcon /> : <PlayIcon />}
                   {speakingKey === 'body' ? 'หยุด' : 'ฟังเสียง'}
@@ -315,8 +315,8 @@ export default function CampaignsPage() {
               <textarea
                 id="script-body"
                 rows={3}
-                value={form.scripts.reminderBody}
-                onChange={(e) => setForm({ ...form, scripts: { ...form.scripts, reminderBody: e.target.value } })}
+                value={form.scripts?.reminderBody || ''}
+                onChange={(e) => setForm({ ...form, scripts: { ...(form.scripts || {}), reminderBody: e.target.value } })}
                 disabled={saving}
               />
               <span className="input-hint">

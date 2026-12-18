@@ -58,7 +58,7 @@ export default function PipelinePage() {
   }, [calls, query]);
 
   return (
-    <main id="main-content" className="main">
+    <main id="main-content" className="main main-wide">
       <header className="page-header">
         <div className="page-title">
           <span className="eyebrow">Outbound Call Pipeline</span>
@@ -174,16 +174,17 @@ export default function PipelinePage() {
                       {call.stage === 'failed' && (
                         <AlertBanner
                           variant="error"
+                          stacked
                           message={call.webhook_error || 'ส่งผลเข้า Webhook ไม่สำเร็จ'}
                           action={
                             <button
                               type="button"
-                              className="btn btn-secondary btn-sm"
+                              className="btn btn-secondary btn-sm btn-block"
                               disabled={retryingId === call.id}
                               onClick={() => handleRetry(call.id)}
                             >
                               {retryingId === call.id ? <Spinner /> : <RefreshIcon />}
-                              {retryingId === call.id ? 'กำลังส่ง…' : 'ส่งใหม่'}
+                              {retryingId === call.id ? 'กำลังส่ง…' : 'ส่ง Webhook ใหม่'}
                             </button>
                           }
                         />
